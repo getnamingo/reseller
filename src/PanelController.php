@@ -84,6 +84,14 @@ final class PanelController
                 PanelSession::clear();
                 return $this->redirect($response, '/login');
             }
+            if (preg_match('#^(/admin)?/support(?:/([a-f0-9-]{36}))?$#D', $path, $match)) {
+                $admin = ($match[1] ?? '') === '/admin';
+                if ($admin && (int) $this->user['role'] !== 0) {
+                    throw new ApiException(403, 'admin_required', 'Administrator access is required.');
+                }
+                return $this->support($request, $response->withHeader('Cache-Control', 'private, no-store'),
+                    $admin, $match[2] ?? null, $input, $ip);
+            }
             if ($path === '/account/billing') {
                 if ($method === 'POST') {
                     BillingProfile::saveCustomer($this->pdo, $this->user['id'], $input);
@@ -267,6 +275,39 @@ final class PanelController
         }
     }
 
+
+    private function support(ServerRequestInterface $request, ResponseInterface $response, bool $admin,
+        ?string $id, array $input, string $ip): ResponseInterface
+    {
+        $base = $admin ? '/admin/support' : '/support';
+        $actor = $admin ? $this->user : array_replace($this->user, ['role' => 1]);
+        if ($request->getMethod() === 'POST') {
+            if ($id === null && !$admin && ($input['action'] ?? null) === 'create') {
+                $id = Support::create($this->pdo, $actor, $input);
+                $action = 'create';
+            } elseif ($id !== null) {
+                Support::change($this->pdo, $actor, $id, $input);
+                $action = $input['action'];
+            } else {
+                throw new ApiException(422, 'invalid_ticket_action', 'Choose a valid ticket action.');
+            }
+            Audit::record($this->pdo, $actor['id'], 'support.' . $action, 'ticket', $id, $ip,
+                $action === 'assign' ? ['assignee' => $input['assignee']] : []);
+            return $this->redirect($response, $base . '/' . $id);
+        }
+
+        $page = $this->page($request);
+        $data = ['title' => 'Support tickets', 'section' => $admin ? 'support' : null, 'support_base' => $base,
+            'page' => $page, 'paginate' => true, 'path' => $id === null ? $base : $base . '/' . $id];
+        if ($id === null) {
+            return $this->render($response, 'support.twig', $data + Support::listing($this->pdo, $actor, $page));
+        }
+        $detail = Support::detail($this->pdo, $actor, $id, $page);
+        if ($admin) {
+            $data['staff'] = PanelData::rows($this->pdo, "SELECT id, username FROM resellers WHERE role = 0 AND status = 'active' ORDER BY username, id");
+        }
+        return $this->render($response, 'support.twig', $data + $detail);
+    }
 
     private function invoices(ServerRequestInterface $request, ResponseInterface $response, bool $admin, ?string $id, bool $pdf, array $input, string $ip): ResponseInterface
     {

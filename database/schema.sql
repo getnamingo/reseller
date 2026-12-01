@@ -315,3 +315,33 @@ CREATE TABLE IF NOT EXISTS invoices (
 ) ENGINE=InnoDB;
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('009_invoicing');
+
+CREATE TABLE IF NOT EXISTS support_tickets (
+    id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    reseller_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    assignee_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    subject_nonce BINARY(24) NOT NULL,
+    subject_cipher VARBINARY(616) NOT NULL,
+    status ENUM('open', 'closed') NOT NULL DEFAULT 'open',
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    INDEX idx_support_owner (reseller_id, updated_at, id),
+    INDEX idx_support_updated (updated_at, id),
+    CONSTRAINT fk_support_owner FOREIGN KEY (reseller_id) REFERENCES resellers(id),
+    CONSTRAINT fk_support_assignee FOREIGN KEY (assignee_id) REFERENCES resellers(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS support_messages (
+    id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    ticket_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    author_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    is_staff TINYINT(1) NOT NULL DEFAULT 0,
+    body_nonce BINARY(24) NOT NULL,
+    body_cipher BLOB NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    INDEX idx_support_messages (ticket_id, created_at, id),
+    CONSTRAINT fk_support_ticket FOREIGN KEY (ticket_id) REFERENCES support_tickets(id),
+    CONSTRAINT fk_support_author FOREIGN KEY (author_id) REFERENCES resellers(id)
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('010_support_tickets');

@@ -165,6 +165,9 @@
                     {% endif %}
                   </div>
                 </li>
+                <li class="nav-item{% if menu_page == 'support' %} active{% endif %}">
+                  <a class="nav-link" href="{{ user.role == 0 ? '/admin/support' : '/support' }}">Support</a>
+                </li>
               </ul>
             </div>
           </div>

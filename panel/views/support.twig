@@ -1,0 +1,110 @@
+{% extends 'layouts/app.twig' %}
+
+{% macro state(ticket) %}
+  <span class="badge {{ ticket.status == 'open' ? 'bg-green-lt' : 'bg-secondary-lt' }}">{{ ticket.status|capitalize }}</span>
+{% endmacro %}
+
+{% block page_actions %}
+  {% if ticket is defined %}
+    <a class="btn" href="{{ support_base }}">Back to tickets</a>
+  {% elseif not section %}
+    <button class="btn btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#new-ticket">New ticket</button>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+{% if ticket is not defined %}
+  <div class="card">
+    <div class="table-responsive">
+      <table class="table table-vcenter card-table">
+        <thead><tr><th scope="col">Subject</th><th scope="col">Status</th>{% if section %}<th scope="col">Reseller</th><th scope="col">Assigned to</th>{% endif %}<th scope="col">Last activity (UTC)</th></tr></thead>
+        <tbody>
+          {% for item in tickets %}
+            <tr>
+              <td class="text-break"><a class="fw-semibold" href="{{ support_base }}/{{ item.id }}">{{ item.subject }}</a></td>
+              <td>{{ _self.state(item) }}</td>
+              {% if section %}<td>{{ item.owner_name }}</td><td>{{ item.assignee_name|default('Unassigned') }}</td>{% endif %}
+              <td class="text-nowrap">{{ item.updated_at|slice(0, 16) }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="{{ section ? 5 : 3 }}" class="text-secondary text-center py-5">No support tickets to display.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% if not section %}
+    <div class="modal fade" id="new-ticket" tabindex="-1" aria-labelledby="new-ticket-title" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content" method="post" action="{{ path }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="action" value="create">
+          <div class="modal-header"><h2 class="modal-title" id="new-ticket-title">New support ticket</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+          <div class="modal-body">
+            <label class="form-label" for="ticket-subject">Subject</label>
+            <input class="form-control mb-3" id="ticket-subject" name="subject" maxlength="150" required>
+            <label class="form-label" for="ticket-message">Message</label>
+            <textarea class="form-control" id="ticket-message" name="message" rows="6" maxlength="8000" required></textarea>
+          </div>
+          <div class="modal-footer"><button class="btn" type="button" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" type="submit">Create ticket</button></div>
+        </form>
+      </div>
+    </div>
+  {% endif %}
+{% else %}
+  <div class="card mb-3">
+    <div class="card-body">
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <h2 class="card-title mb-0 text-break">{{ ticket.subject }}</h2>
+        {{ _self.state(ticket) }}
+      </div>
+      {% if section %}
+        <p class="text-secondary mt-2 mb-3">Opened by {{ ticket.owner_name }} · Assigned to {{ ticket.assignee_name|default('no one') }}</p>
+        <form method="post" action="{{ path }}" class="row g-2 align-items-end mb-3">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="action" value="assign">
+          <div class="col-sm-6">
+            <label class="form-label" for="ticket-assignee">Assign to administrator</label>
+            <select class="form-select" id="ticket-assignee" name="assignee">
+              <option value="">Unassigned</option>
+              {% for admin in staff %}<option value="{{ admin.id }}"{% if admin.id == ticket.assignee_id %} selected{% endif %}>{{ admin.username }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-auto"><button class="btn" type="submit">Save assignment</button></div>
+        </form>
+      {% endif %}
+      <form method="post" action="{{ path }}" class="mt-2">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-sm" type="submit" name="action" value="{{ ticket.status == 'open' ? 'close' : 'reopen' }}">{{ ticket.status == 'open' ? 'Close ticket' : 'Reopen ticket' }}</button>
+      </form>
+    </div>
+  </div>
+
+  {% if ticket.status == 'open' %}
+    <form method="post" action="{{ path }}" class="card card-body mb-3">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="action" value="reply">
+      <label class="form-label" for="ticket-reply">Reply</label>
+      <textarea class="form-control mb-3" id="ticket-reply" name="message" rows="4" maxlength="8000" required></textarea>
+      <div><button class="btn btn-primary" type="submit">Send reply</button></div>
+    </form>
+  {% endif %}
+  <div class="card">
+    <div class="card-header"><h2 class="card-title">Conversation</h2><div class="card-actions text-secondary small">Newest first</div></div>
+    <div class="list-group list-group-flush">
+      {% for message in messages %}
+        <article class="list-group-item px-3 py-3">
+          <div class="d-flex flex-wrap justify-content-between gap-2 mb-2">
+            <strong>{{ message.is_staff and not section ? 'Support' : message.username }}</strong>
+            <span class="text-secondary small">{{ message.created_at|slice(0, 16) }} UTC</span>
+          </div>
+          <div class="text-break">{{ message.body|nl2br }}</div>
+        </article>
+      {% else %}
+        <p class="text-secondary text-center py-4 mb-0">No messages on this page.</p>
+      {% endfor %}
+    </div>
+  </div>
+{% endif %}
+{% include 'partials/pagination.twig' %}
+{% endblock %}
