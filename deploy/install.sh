@@ -6,6 +6,7 @@ set -Eeuo pipefail
 
 SOURCE_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 APP_DIR=/opt/namingo-reseller-api
+CADDY_LOCAL_CA=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -18,8 +19,9 @@ os_codename() {
 }
 
 valid_hostname() {
-  local host=$1 label
-  [[ ${#host} -le 253 && $host == *.* && $host != *..* && $host != *[!a-z0-9.-]* && $host != *[.] ]] || return 1
+  local host=$1 dev=${2:-0} label
+  [[ ${#host} -le 253 && -n $host && $host != *..* && $host != *[!a-z0-9.-]* && $host != *[.] ]] || return 1
+  [[ $dev == 1 || $host == *.* ]] || return 1
   [[ ${host##*.} == *[a-z]* ]] || return 1
   local -a labels
   IFS=. read -r -a labels <<< "$host"
@@ -29,12 +31,12 @@ valid_hostname() {
 }
 
 ask_hostname() {
-  local prompt=$1 default=${2:-} value
+  local prompt=$1 default=${2:-} dev=${3:-0} value
   while true; do
     printf '%s%s: ' "$prompt" "${default:+ [$default]}" >&3
     IFS= read -r value <&3 || fail 'Could not read hostname.'
     value=${value:-$default}; value=${value,,}
-    if valid_hostname "$value"; then printf '%s' "$value"; return; fi
+    if valid_hostname "$value" "$dev"; then printf '%s' "$value"; return; fi
     printf 'Enter a DNS hostname, such as panel.example.com, without a scheme, port or path.\n' >&3
   done
 }
@@ -77,9 +79,11 @@ POOL
 }
 
 render_caddy() {
+  local tls_line=
+  if [[ ${3:-0} == 1 ]]; then tls_line=$'    tls internal\n'; fi
   cat <<CADDY
 $1 {
-    request_body {
+${tls_line}    request_body {
         max_size 256KB
     }
     reverse_proxy 127.0.0.1:9501 {
@@ -93,7 +97,7 @@ $1 {
 }
 
 $2 {
-    root * $APP_DIR/panel/public
+${tls_line}    root * $APP_DIR/panel/public
     request_body {
         max_size 256KB
     }
@@ -127,6 +131,15 @@ confirm_license() {
 }
 
 main() {
+  local dev=0 license_accepted=0
+  while (($#)); do
+    case $1 in
+      --dev) dev=1 ;;
+      --license-accepted) license_accepted=1 ;;
+      *) fail 'Unknown argument. Use --help.' ;;
+    esac
+    shift
+  done
   [[ ${EUID} -eq 0 ]] || fail 'Run this installer as root.'
   [[ -d /run/systemd/system ]] || fail 'A booted systemd host is required.'
   # shellcheck disable=SC1091
@@ -145,13 +158,13 @@ main() {
   done
   exec 3<>/dev/tty || fail 'An interactive terminal is required for configuration.'
   [[ -f $SOURCE_ROOT/LICENSE ]] || fail 'LICENSE file missing from installer source.'
-  if [[ ${1:-} != --license-accepted ]]; then
+  if [[ $license_accepted == 0 ]]; then
     confirm_license
   fi
   local panel_host api_host admin_name currency answer
-  panel_host=$(ask_hostname 'Panel hostname')
+  panel_host=$(ask_hostname 'Panel hostname' '' "$dev")
   while true; do
-    api_host=$(ask_hostname 'API hostname' "api.${panel_host#panel.}")
+    api_host=$(ask_hostname 'API hostname' "api.${panel_host#panel.}" "$dev")
     [[ $api_host != "$panel_host" ]] && break
     printf 'Use different API and panel hostnames.\n' >&3
   done
@@ -161,8 +174,14 @@ main() {
   printf 'Wallet currency [EUR]: ' >&3
   IFS= read -r currency <&3; currency=${currency:-EUR}; currency=${currency^^}
   [[ $currency =~ ^[A-Z]{3}$ ]] || fail 'Currency must be a three-letter code.'
-  printf '\nInstall on %s %s:\n  Panel: https://%s\n  API:   https://%s\n  Code:  %s\n  Database: namingo_api (local MariaDB)\n  Administrator: %s (%s)\n\nBoth DNS A/AAAA records must point here, and inbound TCP 80/443 must be reachable.\nCaddy will obtain public HTTPS certificates. Existing Caddy sites are preserved.\nProceed with these hostnames and install packages/services? [y/N]: ' \
-    "$ID" "$VERSION_ID" "$panel_host" "$api_host" "$APP_DIR" "$admin_name" "$currency" >&3
+  local tls_summary
+  if [[ $dev == 1 ]]; then
+    tls_summary='Private lab mode: Caddy will issue certificates with its internal CA. Point both names at this server using private DNS or a hosts file.'
+  else
+    tls_summary='Both DNS A/AAAA records must point here, and inbound TCP 80/443 must be reachable. Caddy will obtain public HTTPS certificates.'
+  fi
+  printf '\nInstall on %s %s:\n  Panel: https://%s\n  API:   https://%s\n  Code:  %s\n  Database: namingo_api (local MariaDB)\n  Administrator: %s (%s)\n\n%s\nExisting Caddy sites are preserved.\nProceed with these hostnames and install packages/services? [y/N]: ' \
+    "$ID" "$VERSION_ID" "$panel_host" "$api_host" "$APP_DIR" "$admin_name" "$currency" "$tls_summary" >&3
   IFS= read -r answer <&3
   [[ $answer == [yY] || $answer == [yY][eE][sS] ]] || fail 'Installation cancelled; no changes made.'
 
@@ -244,7 +263,7 @@ SQL
   php-fpm8.5 -t
   install -m 0644 "$APP_DIR/deploy/namingo-reseller-api.service" /etc/systemd/system/namingo-reseller-api.service
   install -d -m 0755 /etc/caddy/sites
-  render_caddy "$api_host" "$panel_host" >/etc/caddy/sites/namingo-reseller.caddy
+  render_caddy "$api_host" "$panel_host" "$dev" >/etc/caddy/sites/namingo-reseller.caddy
   chmod 0644 /etc/caddy/sites/namingo-reseller.caddy
   cp -aL /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.before-namingo-$(date +%Y%m%d%H%M%S)"
   printf '\nimport /etc/caddy/sites/namingo-reseller.caddy\n' >>/etc/caddy/Caddyfile
@@ -260,16 +279,30 @@ SQL
   done
   curl -fsS --retry 20 --retry-delay 2 --retry-all-errors --max-time 5 http://127.0.0.1:9501/readyz -o "$work/ready.json"
   php8.5 -r '$r=json_decode(file_get_contents($argv[1]),true); exit(($r["data"]["status"]??null)==="ready"?0:1);' "$work/ready.json"
+  local -a ca_args=()
+  if [[ $dev == 1 ]]; then
+    # Caddy creates the root when the internal issuer starts.
+    local attempt
+    for ((attempt=0; attempt<30; attempt++)); do
+      [[ -s $CADDY_LOCAL_CA ]] && break
+      sleep 2
+    done
+    [[ -s $CADDY_LOCAL_CA ]] || fail "Caddy's lab CA certificate is missing at $CADDY_LOCAL_CA. Check journalctl -u caddy."
+    ca_args=(--cacert "$CADDY_LOCAL_CA")
+  fi
   printf '\nWaiting for Caddy HTTPS certificates and checking both hostnames...\n'
   curl -fsS --retry 30 --retry-delay 2 --retry-all-errors --max-time 10 \
-    --resolve "$api_host:443:127.0.0.1" "https://$api_host/readyz" -o "$work/api.json" \
+    "${ca_args[@]}" --noproxy "$api_host" --resolve "$api_host:443:127.0.0.1" "https://$api_host/readyz" -o "$work/api.json" \
     || fail 'API HTTPS is not ready. Check DNS/firewalls and journalctl -u caddy; services and credentials were retained.'
   php8.5 -r '$r=json_decode(file_get_contents($argv[1]),true); exit(($r["data"]["status"]??null)==="ready"?0:1);' "$work/api.json"
   curl -fsS --retry 30 --retry-delay 2 --retry-all-errors --max-time 10 \
-    --resolve "$panel_host:443:127.0.0.1" "https://$panel_host/login" -o /dev/null \
+    "${ca_args[@]}" --noproxy "$panel_host" --resolve "$panel_host:443:127.0.0.1" "https://$panel_host/login" -o /dev/null \
     || fail 'Panel HTTPS is not ready. Check journalctl -u caddy -u php8.5-fpm; services and credentials were retained.'
   printf '\nNamingo Reseller is running.\n  Panel: https://%s/login\n  API: https://%s\n  Administrator: %s\n  Administrator UUID: %s\n\nBack up %s/.env and MariaDB separately.\nAdd registry credentials, TLD permissions and prices in the panel before provisioning.\nConfigure issuer/SMTP and company VAT profiles, then enable monthly invoicing in .env.\n' \
     "$panel_host" "$api_host" "$admin_name" "$admin_uuid" "$APP_DIR"
+  if [[ $dev == 1 ]]; then
+    printf '\nPrivate lab HTTPS: trust this public CA certificate on each lab client:\n  %s\n' "$CADDY_LOCAL_CA"
+  fi
 }
 
 # Self-contained entry point: process substitution has no adjacent repository files.
@@ -278,13 +311,21 @@ bootstrap_require_root() { [[ $EUID -eq 0 ]] || fail 'Run this install as root.'
 
 bootstrap() (
   if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-    printf 'Usage: sudo bash deploy/install.sh [local]\nDownloads current main, or uses reseller-main.zip beside this script with local. Temporary source is removed afterward.\n'
+    printf 'Usage: sudo bash deploy/install.sh [local] [--dev]\n--dev uses Caddy internal HTTPS for private hostnames.\nDownloads current main, or uses reseller-main.zip beside this script with local. Temporary source is removed afterward.\n'
     exit 0
   fi
-  [[ $# == 0 || ( $# == 1 && ${1:-} == local ) ]] || fail 'Unknown argument. Use --help.'
+  local use_archive=0 arg
+  local -a dev_args=()
+  for arg in "$@"; do
+    case $arg in
+      local) [[ $use_archive == 0 ]] || fail 'Duplicate local argument.'; use_archive=1 ;;
+      --dev) [[ ${#dev_args[@]} == 0 ]] || fail 'Duplicate --dev argument.'; dev_args=(--dev) ;;
+      *) fail 'Unknown argument. Use --help.' ;;
+    esac
+  done
   bootstrap_require_root
   confirm_license
-  if [[ ${1:-} == local ]]; then
+  if [[ $use_archive == 1 ]]; then
     [[ -f ${BASH_SOURCE[0]} ]] || fail 'Local mode requires a saved script file beside reseller-main.zip.'
     archive_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
     archive=$archive_dir/reseller-main.zip
@@ -304,7 +345,7 @@ bootstrap() (
   trap 'rm -rf -- "$bootstrap_dir"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  if [[ ${1:-} == local ]]; then
+  if [[ $use_archive == 1 ]]; then
     unzip -q "$archive" -d "$bootstrap_dir"
     checkout=$bootstrap_dir/reseller-main
   else
@@ -313,7 +354,7 @@ bootstrap() (
   fi
   [[ -f $checkout/deploy/install.sh && -f $checkout/composer.lock ]] \
     || fail 'Source is incomplete; local ZIPs must contain reseller-main/deploy/install.sh and reseller-main/composer.lock.'
-  bash "$checkout/deploy/install.sh" --from-checkout --license-accepted
+  bash "$checkout/deploy/install.sh" --from-checkout --license-accepted "${dev_args[@]}"
 )
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
