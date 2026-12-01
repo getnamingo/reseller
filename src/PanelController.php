@@ -92,6 +92,10 @@ final class PanelController
                 return $this->support($request, $response->withHeader('Cache-Control', 'private, no-store'),
                     $admin, $match[2] ?? null, $input, $ip);
             }
+            if (preg_match('#^/dns(?:/([a-f0-9-]{36})/([a-z0-9.-]+))?$#D', $path, $match)) {
+                return $this->dns($request, $response->withHeader('Cache-Control', 'private, no-store'),
+                    $match[1] ?? null, $match[2] ?? null, $input, $ip);
+            }
             if ($path === '/account/billing') {
                 if ($method === 'POST') {
                     BillingProfile::saveCustomer($this->pdo, $this->user['id'], $input);
@@ -276,6 +280,36 @@ final class PanelController
     }
 
 
+    private function dns(ServerRequestInterface $request, ResponseInterface $response, ?string $registry,
+        ?string $name, array $input, string $ip): ResponseInterface
+    {
+        $owner = $this->user['id'];
+        if ($request->getMethod() === 'POST') {
+            if ($registry === null) {
+                if (($input['action'] ?? null) !== 'create') {
+                    throw new ApiException(422, 'invalid_dns_action', 'Choose a valid DNS action.');
+                }
+                $domain = DnsZones::findDomain($this->pdo, $owner, $input['domain'] ?? null);
+                $registry = $domain['registry_id'];
+                $name = $domain['object_name'];
+            }
+            DnsZones::change($this->pdo, $owner, $registry, $name, $input);
+            Audit::record($this->pdo, $owner, 'dns.zone_change', 'domain', null, $ip, ['action' => $input['action'], 'domain' => $name, 'registry_id' => $registry]);
+            $_SESSION['flash'] = 'DNS changes saved.';
+            return $this->redirect($response, '/dns/' . $registry . '/' . $name);
+        }
+
+        $page = $this->page($request);
+        $data = ['title' => 'DNS hosting', 'page' => $page, 'paginate' => true,
+            'dns_enabled' => DnsZones::enabled(), 'nameservers' => DnsZones::nameservers(), 'record_types' => DnsZones::TYPES];
+        if ($registry === null) {
+            return $this->render($response, 'dns.twig', $data + ['path' => '/dns'] + DnsZones::listing($this->pdo, $owner, $page));
+        }
+        return $this->render($response, 'dns.twig', array_replace($data, ['title' => 'DNS · ' . $name,
+            'path' => '/dns/' . $registry . '/' . $name, 'domain_name' => $name,
+            'domain_path' => '/domains/' . $registry . '/' . $name]) + DnsZones::detail($this->pdo, $owner, $registry, $name, $page));
+    }
+
     private function support(ServerRequestInterface $request, ResponseInterface $response, bool $admin,
         ?string $id, array $input, string $ip): ResponseInterface
     {
@@ -416,6 +450,9 @@ final class PanelController
             $data += ['renewal_limit' => Domains::renewalLimit($info['exDate'] ?? null, null, $domain['profile']), 'domain' => $domain, 'info' => $info, 'contact_ids' => $contacts, 'hosts' => array_values($info['ns'] ?? []),
                 'title' => 'Manage ' . $domain['object_name']];
             $data['title'] = 'Manage ' . $domain['object_name'];
+            if ($domain['reseller_id'] === $this->user['id'] && DnsZones::usesRegistrarDns($domain, $info)) {
+                $data['dns_path'] = '/dns/' . $domain['registry_id'] . '/' . $domain['object_name'];
+            }
             return $this->render($response, 'domain.twig', $data);
         }
         return $this->render($response, 'domains.twig', $data + Domains::listing($this->pdo, $actor, $data['page']) + ['paginate' => true]);

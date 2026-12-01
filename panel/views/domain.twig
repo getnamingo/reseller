@@ -3,6 +3,13 @@
 {% import _self as form %}
 {% block page_actions %}<a class="btn" href="{{ path }}">Back to domains</a><form class="d-inline" method="post" action="{{ url }}">{{ form.hidden(csrf, key, 'sync') }}<button class="btn btn-primary">Sync domain</button></form>{% endblock %}
 {% block content %}
+{% if dns_path is defined %}
+  <nav class="nav nav-tabs mb-3" aria-label="Domain sections">
+    <a class="nav-link active" href="{{ url }}" aria-current="page">Overview</a>
+    <a class="nav-link" href="{{ dns_path }}">DNS</a>
+  </nav>
+{% endif %}
+
 <div class="card mb-4"><div class="card-header"><h2 class="card-title">Domain details</h2></div><div class="card-body"><div class="datagrid">
 {% for label, value in {'Domain':domain.object_name, 'Registry':domain.registry, 'Reseller':domain.username, 'State':domain.domain_state, 'Created':info.crDate|default('—'), 'Expires':info.exDate|default('—'), 'Updated':info.upDate|default('—'), 'Transferred':info.trDate|default('—'), 'Registry object ID':info.roid|default('—'), 'Registrant':info.registrant|default('—')} %}<div class="datagrid-item"><div class="datagrid-title">{{ label }}</div><div class="datagrid-content">{{ value }}</div></div>{% endfor %}
 <div class="datagrid-item"><div class="datagrid-title">Registry statuses</div><div class="datagrid-content">{% for status in info.status|default([]) %}<span class="badge bg-secondary-lt me-1">{{ status }}</span>{% else %}—{% endfor %}</div></div>

@@ -403,3 +403,26 @@ Run the normal `php bin/manage.php migrate` upgrade before restarting the servic
 Use **Account → Edit billing details** for registered company details and the invoice recipient. Administrators add the VAT policy on the reseller edit page. Legal identity, country or VAT ID changes by a reseller require renewed administrator tax review. Required billing details and an approved VAT policy must be complete before a monthly invoice can be generated. Issued invoices retain their original billing snapshot.
 
 The monthly CLI, SMTP settings, private encrypted storage, migration and operational behavior are documented in [Monthly invoicing](install.md#monthly-invoicing). Install/upgrade scripts add the monthly cron entry; it stays inactive until `INVOICING_ENABLED=1` is configured. Default invoice periods are completed UTC calendar months, and amounts are the already-paid ledger service charges, inclusive of any configured VAT.
+
+## DNS hosting
+
+With a supported `DNS_PROVIDER` set in `.env`, **DNS** lets each account provision
+zones for active domains it owns in the panel and edit their managed records.
+Use Cardo's provider name, such as `Bind`, `PowerDNS`, or `Cloudflare`, and supply
+the corresponding `DNS_<PROVIDER>_*` credentials from `.env.example`. A blank
+provider disables hosting. In private deployments, use a DNS provider account or
+project dedicated to this panel. Some provider adapters return an existing zone
+at creation, so keep zones managed outside the reseller panel in a separate account
+or project. Review the provider after a failed or uncertain DNS change.
+
+Set `DNS_NAMESERVERS` to the comma-separated registrar nameserver set. A DNS tab
+appears on a domain when its synced delegation matches that set. Use **Sync domain**
+to update the check. The zone editor publishes records through Cardo DNS, and the
+domain's existing nameserver controls manage registrar delegation. Provider-generated
+and externally maintained records are managed at the provider. Available record
+operations and nameserver provisioning depend on the provider.
+
+The normal installer and upgrader install the PHP 8.5 GMP extension required by
+Cardo. The upgrader appends missing DNS environment defaults after backing up the
+installation and preserves existing values. Migration `011_dns_hosting` creates
+the zone and record tables when the normal schema migration runs.
