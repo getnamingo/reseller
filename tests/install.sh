@@ -45,6 +45,18 @@ check grep -Fq 'header_up X-Forwarded-For {remote_host}' "$work/Caddyfile"
 check grep -Fq 'root * /opt/namingo-reseller-api/panel/public' "$work/Caddyfile"
 check grep -Fq 'php_fastcgi unix//run/php/namingo-reseller.sock' "$work/Caddyfile"
 check grep -Fq 'env HTTPS on' "$work/Caddyfile"
+check test "$(grep -c 'tls internal' "$work/Caddyfile" || true)" = 0
+check valid_hostname panel 1
+check valid_hostname api.lab.test 1
+for host in '' 127.0.0.1 '*.lab.test' 'panel:443' 'a..lab' '-panel' 'panel-' '.lab'; do
+  check test "$(valid_hostname "$host" 1 && echo accepted || echo rejected)" = rejected
+done
+render_caddy api.lab.test panel 1 >"$work/Caddyfile.dev"
+check test "$(grep -Fc 'tls internal' "$work/Caddyfile.dev")" = 2
+check grep -Fxq 'api.lab.test {' "$work/Caddyfile.dev"
+check grep -Fxq 'panel {' "$work/Caddyfile.dev"
+check grep -Fxq '        env HTTPS on' "$work/Caddyfile.dev"
+check test "$(bash "$root/deploy/install.sh" --help | head -n 1)" = 'Usage: sudo bash deploy/install.sh [local] [--dev]'
 check bash -n "$root/deploy/install.sh"
 check grep -Fxq 'INVOICING_ENABLED=0' "$work/app.env"
 check grep -Fxq 'DATA_DIRECTORY=/var/lib/namingo-api/data' "$work/app.env"
@@ -54,6 +66,7 @@ check grep -Fq '/bin/invoicing.php' "$root/deploy/namingo-reseller-invoicing.cro
 if [[ -n ${CADDY_BIN:-} ]]; then
   "$CADDY_BIN" fmt --overwrite "$work/Caddyfile"
   check "$CADDY_BIN" validate --config "$work/Caddyfile" --adapter caddyfile
+  check "$CADDY_BIN" validate --config "$work/Caddyfile.dev" --adapter caddyfile
 else
   echo 'SKIP: native Caddy validation (set CADDY_BIN to a Caddy binary)'
 fi

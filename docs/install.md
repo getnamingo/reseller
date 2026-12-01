@@ -39,9 +39,23 @@ It then copies the application to `/opt/namingo-reseller-api`, installs locked C
 dependencies/assets, generates `.env` secrets, creates and migrates the local database,
 removes migration privileges from the application DB account and creates a role-0
 administrator. It installs/enables the [documented systemd API service](#tls-and-systemd), a dedicated PHP-FPM
-pool and Caddy HTTPS sites for the API and panel. Public HTTPS readiness checks must
+pool and Caddy HTTPS sites for the API and panel. HTTPS readiness checks must
 pass before it reports success. Registry credentials, TLD grants and prices are configured
 after login; the installer does not create registry accounts or credit wallets.
+
+For a private lab, opt in to Caddy's internal HTTPS issuer on both hostnames:
+
+```bash
+sudo bash -c 'bash <(wget -qO- https://raw.githubusercontent.com/getnamingo/reseller/main/deploy/install.sh) --dev'
+```
+
+For a saved installer and adjacent source ZIP, use `sudo bash deploy/install.sh local --dev`.
+Use two distinct private DNS names (for example, `panel.lab.test` and `api.lab.test`)
+or single-label hostnames. Point both names at the server from your lab clients using
+private DNS or a hosts file. The installer verifies both HTTPS endpoints against Caddy's
+local CA. Trust the public root certificate printed at the end of installation on the
+devices or clients that connect to the lab. With the packaged Caddy service the certificate
+is `/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt`.
 
 The API remains bound to `127.0.0.1:9501`; Caddy publishes it on the API hostname. Only
 `panel/public` is web-accessible on the panel hostname. The separate `namingo-panel`
