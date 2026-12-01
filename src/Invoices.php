@@ -65,7 +65,7 @@ final class Invoices
             if ($charge['currency'] !== $customer['currency']) { throw new \RuntimeException('Invoice ledger currency mismatch.'); }
             $total = BigDecimal::of($charge['held_delta'])->negated()->toScale(4);
             if ($total->isNegative()) { throw new \RuntimeException('Invalid service charge.'); }
-            $base = $total->multipliedBy(100)->dividedBy($rate->plus(100), 4, RoundingMode::HalfUp);
+            $base = $total->multipliedBy(100)->dividedBy($rate->plus(100), 4, RoundingMode::HALF_UP);
             $tax = $total->minus($base);
             $lines[] = ['ledger_id'=>$charge['id'], 'date'=>substr($charge['created_at'],0,10), 'description'=>$charge['description'],
                 'quantity'=>1, 'unit_net'=>(string)$base, 'net'=>(string)$base, 'vat'=>(string)$tax, 'gross'=>(string)$total];
@@ -84,7 +84,7 @@ final class Invoices
             'currency'=>$customer['currency'], 'tax_mode'=>$customer['invoice_tax_mode'], 'vat_rate'=>(string)$rate->toScale(2),
             'tax_note'=>($customer['invoice_tax_mode']==='reverse_charge' ? 'Reverse charge. ' : '') . $customer['invoice_tax_note'],
             'lines'=>$lines, 'net'=>(string)$net, 'vat'=>(string)$vat, 'total'=>(string)$gross,
-            'tax_currency'=>$taxCurrency, 'tax_fx_rate'=>$fx, 'tax_currency_vat'=>(string)$vat->multipliedBy($fx)->toScale(4,RoundingMode::HalfUp),
+            'tax_currency'=>$taxCurrency, 'tax_fx_rate'=>$fx, 'tax_currency_vat'=>(string)$vat->multipliedBy($fx)->toScale(4,RoundingMode::HALF_UP),
             'payment_note'=>'Paid from prepaid wallet. No additional payment is due.'];
     }
 

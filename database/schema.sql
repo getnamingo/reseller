@@ -345,3 +345,37 @@ CREATE TABLE IF NOT EXISTS support_messages (
 ) ENGINE=InnoDB;
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('010_support_tickets');
+
+-- Cardo DNS storage. client_id matches the reseller UUID rather than Cardo's default numeric user ID.
+CREATE TABLE IF NOT EXISTS zones (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    client_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    registry_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    domain_name VARCHAR(253) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    provider_id VARCHAR(11) NULL,
+    zoneId VARCHAR(255) NULL,
+    config TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_dns_domain (domain_name),
+    INDEX idx_dns_owner (client_id, domain_name),
+    CONSTRAINT fk_dns_owner FOREIGN KEY (client_id) REFERENCES resellers(id),
+    CONSTRAINT fk_dns_registry FOREIGN KEY (registry_id) REFERENCES registries(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS records (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    domain_id BIGINT NOT NULL,
+    recordId VARCHAR(255) NULL,
+    type VARCHAR(10) NOT NULL,
+    host VARCHAR(255) NOT NULL,
+    value TEXT NOT NULL,
+    ttl INT NULL,
+    priority INT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_dns_records (domain_id, host, type, id),
+    CONSTRAINT fk_dns_record_zone FOREIGN KEY (domain_id) REFERENCES zones(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('011_dns_hosting');

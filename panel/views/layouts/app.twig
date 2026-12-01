@@ -105,6 +105,9 @@
                     {% endif %}
                   </div>
                 </li>
+                <li class="nav-item{% if menu_page == 'dns' %} active{% endif %}">
+                  <a class="nav-link" href="/dns">DNS</a>
+                </li>
                 <li class="nav-item dropdown{% if menu_page in ['wallet', 'invoices', 'prices', 'deposits'] %} active{% endif %}">
                   <a class="nav-link dropdown-toggle" href="#" data-bs-toggle="dropdown" data-bs-auto-close="outside" role="button" aria-expanded="false">
                     <span class="nav-link-icon d-md-none d-lg-inline-block">

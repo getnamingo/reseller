@@ -56,6 +56,27 @@ cleanup() {
   exit "$status"
 }
 
+add_dns_env_defaults() {
+  local additions
+  additions=$(awk '
+    FILENAME == ARGV[1] && /^[[:space:]]*(export[[:space:]]+)?DNS_[A-Z0-9_]+[[:space:]]*=/ {
+      key = $0
+      sub(/=.*/, "", key)
+      sub(/^[[:space:]]*(export[[:space:]]+)?/, "", key)
+      sub(/[[:space:]]+$/, "", key)
+      existing[key] = 1
+    }
+    FILENAME == ARGV[2] && /^DNS_[A-Z0-9_]+=/ {
+      key = $0
+      sub(/=.*/, "", key)
+      if (!(key in existing)) print
+    }
+  ' "$1" "$2")
+  if [[ -n $additions ]]; then
+    printf '\n# Managed DNS hosting\n%s\n' "$additions" >> "$1"
+  fi
+}
+
 apply_upgrade() {
   # Stop submissions as well as workers before taking a consistent application backup.
   SERVICES_STOPPED=1
@@ -83,6 +104,7 @@ apply_upgrade() {
   MIGRATION_GRANTED=1
   setup_invoicing
   manage migrate
+  add_dns_env_defaults "$APP_DIR/.env" "$APP_DIR/.env.example"
   revoke_migration
   install -m 0644 "$APP_DIR/deploy/namingo-reseller-api.service" "$UNIT_FILE"
   systemctl daemon-reload
@@ -134,7 +156,7 @@ main() {
   db_root -e 'SELECT 1 FROM namingo_api.schema_migrations LIMIT 1' >/dev/null
 
   apt-get update
-  apt-get install -y cron fonts-dejavu-core logrotate
+  apt-get install -y cron fonts-dejavu-core logrotate php8.5-gmp
   umask 077
   trap cleanup EXIT
   STAGE=$(mktemp -d /opt/namingo-reseller-upgrade.XXXXXX)
