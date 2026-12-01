@@ -251,7 +251,15 @@ final class DnsZones
             $data['record_port'] = self::number($parts[1] ?? null, 0, 65535, 'SRV port');
             $data['record_value'] = $parts[2] ?? '';
         }
-        if (in_array($type, ['CNAME', 'MX', 'SRV'], true) && $data['record_value'] !== '.') {
+        if ($type === 'CNAME' && $value !== '.') {
+            $target = strtolower(str_ends_with($value, '.') ? substr($value, 0, -1) : $value);
+            $label = '[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?';
+            if (strlen($target) > 253 || preg_match('/^' . $label . '(?:\.' . $label . ')*$/D', $target) !== 1) {
+                throw new ApiException(422, 'invalid_dns_record', 'Enter a valid DNS name for the CNAME target.');
+            }
+            $data['record_value'] = $target . '.';
+        }
+        if (in_array($type, ['MX', 'SRV'], true) && $data['record_value'] !== '.') {
             $data['record_value'] = Ownership::name(rtrim($data['record_value'], '.'), 'domain') . '.';
         }
         if ($type === 'CAA') {

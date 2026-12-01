@@ -16,7 +16,11 @@ if (PHP_SAPI === 'cli-server') {
     $ok = match ("$method $path") {
      'POST /login' => $body === ['username'=>'fixture','password'=>'secret'],
      'POST /zones' => ($body['name'] ?? $body['zone'] ?? $body['zoneName'] ?? null) === 'dns.example',
-     'POST /zones/dns.example/records' => ($body['rdata'] ?? null) === '192.0.2.1',
+     'POST /zones/dns.example/records' => match ($body['type'] ?? null) {
+         'A' => ($body['rdata'] ?? null) === '192.0.2.1',
+         'CNAME' => ($body['rdata'] ?? null) === 'selector1._domainkey.mail.example.net.',
+         default => false,
+     },
      'PUT /zones/dns.example/records/update' => $body['current_rdata'] === '192.0.2.1' && $body['new_rdata'] === '192.0.2.2',
      'DELETE /zones/dns.example/records/delete' => $body['rdata'] === '192.0.2.2',
      default => false,
@@ -102,6 +106,8 @@ try {
     check($request($path, ['action' => 'create'], false)->getStatusCode() === 403, 'DNS writes require CSRF');
     check($request('/dns', ['action' => 'create', 'domain' => 'other.example'])->getStatusCode() === 422, 'Cannot provision a domain belonging to another reseller');
 
+    $dkim = ['action' => 'add', 'host' => 'selector1._domainkey', 'type' => 'CNAME',
+        'value' => 'selector1._DOMAINKEY.mail.example.net', 'ttl' => '3600'];
     if (getenv('TEST_CARDO_BIND') === '1') {
         check($request($path, ['action' => 'create'])->getStatusCode() === 303, 'Cardo provisions the reseller zone');
         check($request($path, ['action' => 'create'])->getStatusCode() === 303, 'Zone creation is retry-safe locally');
@@ -113,6 +119,9 @@ try {
         check($pdo->query('SELECT value FROM records')->fetchColumn() === '192.0.2.2', 'Record cache updates after provider success');
         check($request($path, ['action' => 'delete', 'record_id' => $id])->getStatusCode() === 303, 'Cardo deletes the record');
         check($pdo->query('SELECT COUNT(*) FROM records')->fetchColumn() === '0', 'Removed record is gone from the zone');
+        check($request($path, $dkim)->getStatusCode() === 303, 'Cardo publishes the underscored CNAME target');
+        check($pdo->query('SELECT value FROM records')->fetchColumn() === 'selector1._domainkey.mail.example.net.',
+            'Underscored CNAME target is stored as an absolute DNS name');
         $pdo->exec('DELETE FROM zones');
     }
 
@@ -132,6 +141,10 @@ try {
     check($request($path, ['action' => 'delete', 'record_id' => $foreignRecord])->getStatusCode() === 404, 'Record IDs are scoped to zone');
     check($request($path, ['action' => 'add', 'host' => 'outside.example.', 'type' => 'A', 'value' => '192.0.2.1', 'ttl' => '3600'])->getStatusCode() === 422, 'Absolute record names cannot target another zone');
     check($request($path, ['action' => 'add', 'host' => '@', 'type' => 'NS', 'value' => 'ns.example.net', 'ttl' => '3600'])->getStatusCode() === 422, 'Provider delegation records cannot be replaced');
+    foreach (['selector1.._domainkey.example.net', 'selector1._domainkey.example.net..', '-bad._domainkey.example.net',
+        str_repeat('a', 64) . '._domainkey.example.net', str_repeat(str_repeat('a', 63) . '.', 3) . str_repeat('a', 62)] as $target) {
+        check($request($path, ['value' => $target] + $dkim)->getStatusCode() === 422, 'Malformed or too-long CNAME targets are rejected');
+    }
     $login('other');
     check($request($path)->getStatusCode() === 404, 'Another reseller cannot read this zone');
 
