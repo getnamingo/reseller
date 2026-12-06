@@ -146,7 +146,7 @@ try {
         $client=Pinga\Tembo\EppRegistryFactory::create($profile);
         check(get_class($client)==='Pinga\\Tembo\\Registries\\'.$class, $profile . ' resolves to its registry-specific EPP client');
     }
-    check(Composer\InstalledVersions::getPrettyVersion('pinga/tembo')==='v1.1.24', 'Installed EPP client is pinned to 1.1.24');
+    check(Composer\InstalledVersions::getPrettyVersion('pinga/tembo')==='v1.1.25', 'Installed EPP client is pinned to 1.1.25');
     $fields=array_map('strval',Namingo\ResellerApi\RegistryForm::fields());
     $fields=array_replace($fields,['registry_fields'=>'1','action'=>'registry.save','name'=>'Field-based registry','profile'=>'generic',
         'epp_host'=>'fields.registry.invalid','epp_username'=>'field-user','epp_password'=>' field-password ','bind_ip'=>'2001:db8::10']);
