@@ -302,7 +302,7 @@ $server->on('Request', static function (Request $request, Response $response) us
                 'commands' => CommandCatalog::all(),
                 'profiles' => CommandCatalog::profiles(),
                 'parameter_contract' => 'params keys are passed unchanged to the selected pinga/tembo profile method',
-                'profile_parameter_source' => 'https://github.com/getnamingo/epp-client/tree/2a7610d286f75b74462b51dc2a6cf1a470ef863e/src/Registries',
+                'profile_parameter_source' => 'https://github.com/getnamingo/epp-client/tree/4e4f5b8b22c96851add51ec8030d41dc7f283bfe/src/Registries',
             ]], $requestId);
             return;
         }
