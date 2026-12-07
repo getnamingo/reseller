@@ -39,12 +39,12 @@ final class Transfers
         return $entries;
     }
 
-    public static function plan(string $profile, string $op, string $name, array $input): array
+    public static function plan(string $profile, string $op, string $name, array $input, ?string $authCode = null): array
     {
         $params = array_replace(DomainParams::native($input), ['domainname' => $name, 'op' => $op]);
         if ($op === 'request') {
             unset($params['authInfoPw']);
-            $auth = self::entries($input)[$name];
+            $auth = $authCode ?? self::entries($input)[$name];
             if ($auth !== '') { $params['authInfoPw'] = $auth; }
             $params['years'] = DomainParams::years($input);
         }

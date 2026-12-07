@@ -3,29 +3,31 @@
 <div class="card card-body mb-3">
   <p class="h2">{{ price }} {{ currency }}</p>
   {% if tax %}<p class="text-secondary">Net {{ tax.net }} {{ currency }} · VAT {{ tax.rate }}% ({{ tax.country }}) {{ tax.vat }} {{ currency }}</p>{% endif %}
-  <p>{{ years }} {{ years == 1 ? 'year' : 'years' }} · Available wallet balance {{ user.available_balance }} {{ user.currency }}</p>
+  <p>{{ years }} {{ years == 1 ? 'year' : 'years' }}</p>
   {% if status == 'review' %}
     {% if availability == 'checking' %}
       <p>Waiting for the registry availability check.</p>
     {% elseif availability == 'expired' %}
-      <p>This quote expired. <a href="/domains?register={{ domain|url_encode }}#create-domain">Get a fresh quote</a>.</p>
+      <p>This quote expired. <a href="{{ retry_url }}">Get a fresh quote</a>.</p>
     {% elseif availability == 'unavailable' %}
-      <p>The registry did not confirm availability. <a href="/domains?register={{ domain|url_encode }}#create-domain">Choose a domain or try another check</a>.</p>
+      <p>The registry did not confirm availability. <a href="{{ retry_url }}">Choose a domain or try another check</a>.</p>
     {% elseif checkout_enabled %}
       <form class="btn-list" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
-        {% if enough_wallet %}<button class="btn btn-primary" name="action" value="wallet">Register with wallet credit</button>{% endif %}
-        {% if stripe_enabled and price != '0.0000' %}<button class="btn {{ enough_wallet ? 'btn-outline-primary' : 'btn-primary' }}" name="action" value="stripe">Pay for this order with Stripe</button>{% endif %}
-        {% if not enough_wallet %}<a class="btn btn-outline-primary" href="/wallet">Add funds to wallet</a>{% endif %}
+        {% set pay_by_card = stripe_enabled and price != '0.0000' %}
+        {% if pay_by_card %}<button class="btn btn-primary" name="action" value="stripe">Pay by card</button>{% endif %}
+        {% if enough_wallet %}<button class="btn {{ pay_by_card ? 'btn-outline-primary' : 'btn-primary' }}" name="action" value="wallet">{{ price == '0.0000' ? 'Confirm order' : 'Use existing credit' }}</button>{% endif %}
+        {% if not pay_by_card and not enough_wallet %}<a class="btn btn-primary" href="/wallet">Add funds to wallet</a>{% endif %}
       </form>
     {% endif %}
   {% elseif status == 'checkout' %}
     <p>Waiting for Stripe to confirm payment.</p>
     {% if stripe_enabled and checkout_enabled %}<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary" name="action" value="stripe">Continue to Stripe Checkout</button></form>{% endif %}
   {% elseif status == 'succeeded' %}
-    <p><a href="/domains/{{ registry_id }}/{{ domain }}">Domain registered</a>.</p>
+    <p><a href="{{ domain_url }}">{{ {'create': 'Domain registered', 'renew': 'Domain renewed', 'transfer-request': 'Domain transferred'}[action] }}</a>.</p>
     {% if document %}<p><a href="/invoices/{{ document.id }}">View {{ document.document_type }}</a></p>{% endif %}
   {% elseif status == 'rejected' %}
-    <p>The registration failed. Any funds credited for this order are available in your wallet unless a refund is in progress or complete.</p>
+    <p>This order failed.</p>
+    {% if payment.status == 'paid' %}<p>Your payment is available as credit. You can also request a refund.</p>{% endif %}
     {% if message %}<p class="text-secondary">{{ message }}</p>{% endif %}
     {% if payment.status == 'refunded' %}<p>Refunded to the original payment method.</p>
     {% elseif payment.status == 'refund_failed' %}<p>The refund failed and the funds are available in your wallet. <a href="/support">Contact support</a> for help.</p>
@@ -38,8 +40,12 @@
   {% elseif status == 'unknown' %}
     <p>The registry outcome is uncertain and requires reconciliation.</p>
   {% else %}
-    <p>Registration is in progress.</p>
+    {% if status == 'pending' and action == 'transfer-request' %}
+      <p>The transfer is awaiting registry confirmation. <a href="/transfers">View transfer status</a>.</p>
+    {% else %}
+      <p>Your order is in progress.</p>
+    {% endif %}
   {% endif %}
 </div>
-<p><a href="/orders">Registration orders</a> · <a href="/orders/{{ id }}">Refresh status</a>{% if job_id %} · <a href="/jobs/{{ job_id }}">View registry job</a>{% endif %}</p>
+<p><a href="/orders">Domain orders</a> · <a href="/orders/{{ id }}">Refresh status</a>{% if job_id %} · <a href="/jobs/{{ job_id }}">View registry job</a>{% endif %}</p>
 {% endblock %}

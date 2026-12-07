@@ -139,10 +139,8 @@ final class PanelController
                 if ($method !== 'GET') {
                     throw new ApiException(405, 'method_not_allowed', 'This page is read-only.');
                 }
-                return $this->render($response, 'orders.twig', ['title' => 'Registration orders',
-                    'orders' => PanelData::rows($this->pdo, "SELECT id, domainname, order_price, order_currency, status, created_at
-                        FROM panel_domain_operations WHERE reseller_id = ? AND order_price IS NOT NULL
-                        ORDER BY created_at DESC, id DESC LIMIT 50", [$this->user['id']])]);
+                return $this->render($response, 'orders.twig', ['title' => 'Domain orders',
+                    'orders' => Domains::orders($this->pdo, $this->user['id'])]);
             }
             if (preg_match('#^/orders/([a-f0-9-]{36})$#D', $path, $match)) {
                 return $this->orderPage($request, $response, $match[1], $input);
@@ -414,7 +412,7 @@ final class PanelController
         $order = Domains::order($this->pdo, $owner, $id);
         if ($request->getMethod() === 'POST') {
             if (!Domains::checkoutEnabled($this->user)) {
-                throw new ApiException(403, 'order_unavailable', 'Registration checkout is available for registrar customers.');
+                throw new ApiException(403, 'order_unavailable', 'Domain checkout is available for registrar customers.');
             }
             if (($input['action'] ?? null) === 'wallet') {
                 try {
@@ -456,9 +454,16 @@ final class PanelController
             ? PanelData::rows($this->pdo, 'SELECT id, document_type FROM invoices WHERE purchase_job_id = ? AND reseller_id = ?',
                 [$lastStep['job_uuid'], $owner])[0] ?? null
             : null;
+        $action = $order['data']['action'];
+        $domainUrl = '/domains/' . $order['registry_id'] . '/' . $order['domainname'];
+        $retryUrl = match ($action) {
+            'renew' => $domainUrl . '#renew',
+            'transfer-request' => '/transfers',
+            default => '/domains?register=' . rawurlencode($order['domainname']) . '#create-domain',
+        };
         return $this->render($response->withHeader('Cache-Control', 'no-store'), 'order.twig', [
-            'title' => 'Register ' . $order['domainname'],
-            'id' => $id, 'domain' => $order['domainname'], 'registry_id' => $order['registry_id'], 'status' => $order['status'],
+            'title' => Domains::orderLabel($action) . ' · ' . $order['domainname'],
+            'id' => $id, 'action' => $action, 'domain_url' => $domainUrl, 'retry_url' => $retryUrl, 'status' => $order['status'],
             'years' => $order['data']['years'], 'price' => $price, 'currency' => $order['order_currency'],
             'availability' => $order['status'] === 'review' ? Domains::orderAvailability($this->pdo, $order) : null,
             'enough_wallet' => Util::compareMoney($this->user['available_balance'], $price) >= 0,
@@ -645,9 +650,14 @@ final class PanelController
     {
         $path = $admin ? '/admin/transfers' : '/transfers';
         $actor = $admin ? $this->user : array_replace($this->user, ['role' => 1]);
+        $retail = !$admin && Domains::checkoutEnabled($this->user);
         if ($request->getMethod() === 'POST') {
             Domains::refresh($this->pdo, $actor);
             $op = DomainParams::text($input, 'action');
+            if ($retail && $op === 'checkout') {
+                $id = Domains::prepareOrder($this->pdo, $actor, array_replace($input, ['action' => 'transfer-request']));
+                return $this->redirect($response, '/orders/' . $id);
+            }
             if ($op === 'request') {
                 $batch = Domains::submit($this->pdo, $actor, array_replace($input, ['action' => 'transfer-request']), $ip);
             } else {
@@ -674,6 +684,7 @@ final class PanelController
         }
         return $this->render($response, 'transfers.twig', $listing + ['title' => $admin ? 'Manage transfers' : 'Your transfers',
             'section' => $admin ? 'transfers' : null, 'path' => $path, 'key' => Util::uuid(), 'operations' => $ops,
+            'retail_checkout' => $retail, 'order_key' => $retail ? Util::uuid() : null,
             'pending' => $pending, 'version' => $version, 'batch' => $batch, 'page' => $page, 'paginate' => true,
             'resellers' => $admin ? PanelData::rows($this->pdo, 'SELECT id, username FROM resellers ORDER BY username') : []]);
     }
@@ -684,13 +695,16 @@ final class PanelController
         $actor = $admin ? $this->user : array_replace($this->user, ['role' => 1]);
         $domain = $registry === null ? null : Domains::owned($this->pdo, $actor, $registry, $name);
         $url = $domain === null ? $path : $path . '/' . $domain['registry_id'] . '/' . $domain['object_name'];
-        $retail = !$admin && $domain === null && Domains::checkoutEnabled($this->user);
+        $retail = !$admin && Domains::checkoutEnabled($this->user);
         if ($request->getMethod() === 'POST') {
-            if ($retail) {
+            if ($retail && $domain === null) {
                 if (($input['action'] ?? null) !== 'create') {
                     throw new ApiException(422, 'invalid_action', 'Choose a domain registration.');
                 }
                 return $this->redirect($response, '/orders/' . Domains::prepareOrder($this->pdo, $actor, $input));
+            }
+            if ($retail && $domain !== null && ($input['action'] ?? null) === 'renew') {
+                return $this->redirect($response, '/orders/' . Domains::prepareOrder($this->pdo, $actor, $input, $domain));
             }
             $batch = Domains::submit($this->pdo, $actor, $input, $ip, $domain);
             return $this->redirect($response, $url . '?batch=' . $batch);

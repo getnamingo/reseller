@@ -707,6 +707,25 @@ final class Ownership
         return strtolower($value);
     }
 
+    public static function validateOperation(string $profile, string $command, array $params): void
+    {
+        $transfer = $command === 'domain.transfer' && ($params['op'] ?? '') === 'request';
+        if ($command === 'domain.transfer'
+            && !in_array($params['op'] ?? null, ['request', 'query', 'cancel', 'approve', 'reject'], true)) {
+            throw new ApiException(422, 'invalid_transfer_op', 'A valid transfer op is required.');
+        }
+        if ($transfer && $profile !== 'LT' && (!is_string($params['authInfoPw'] ?? null) || $params['authInfoPw'] === '')) {
+            throw new ApiException(422, 'missing_authinfo', 'Incoming transfers require authInfoPw.');
+        }
+        [, $period] = CommandCatalog::priceKey($command, $params);
+        // These pinned profile methods use a fixed/implicit term instead of the supplied period.
+        if ($period > 1 && ((in_array($command, ['domain.create', 'domain.create_dnssec'], true) && in_array($profile, ['LV', 'NO'], true))
+            || ($command === 'domain.renew' && $profile === 'PT')
+            || ($transfer && in_array($profile, ['EE', 'FRED', 'FI', 'IT', 'LT'], true)))) {
+            throw new ApiException(422, 'unsupported_period', 'This profile supports only its implicit one-year term.');
+        }
+    }
+
     public static function authorize(PDO $pdo, string $registry, string $reseller, string $command,
         array $params, string $profile, string $jobId, bool $reserve = false): ?string
     {
@@ -729,20 +748,7 @@ final class Ownership
         $name = $generated ? null : self::name($params[$key] ?? null, $type);
         $create = in_array($action, ['create', 'create_dnssec'], true);
         $transfer = $command === 'domain.transfer' && ($params['op'] ?? '') === 'request';
-        if ($command === 'domain.transfer'
-            && !in_array($params['op'] ?? null, ['request', 'query', 'cancel', 'approve', 'reject'], true)) {
-            throw new ApiException(422, 'invalid_transfer_op', 'A valid transfer op is required.');
-        }
-        if ($transfer && $profile !== 'LT' && (!is_string($params['authInfoPw'] ?? null) || $params['authInfoPw'] === '')) {
-            throw new ApiException(422, 'missing_authinfo', 'Incoming transfers require authInfoPw.');
-        }
-        [, $period] = CommandCatalog::priceKey($command, $params);
-        // These pinned profile methods use a fixed/implicit term instead of the supplied period.
-        if ($period > 1 && ((in_array($command, ['domain.create', 'domain.create_dnssec'], true) && in_array($profile, ['LV', 'NO'], true))
-            || ($command === 'domain.renew' && $profile === 'PT')
-            || ($transfer && in_array($profile, ['EE', 'FRED', 'FI', 'IT', 'LT'], true)))) {
-            throw new ApiException(422, 'unsupported_period', 'This profile supports only its implicit one-year term.');
-        }
+        self::validateOperation($profile, $command, $params);
         if ($name !== null) {
             $stmt = $pdo->prepare('SELECT * FROM object_ownership WHERE registry_id = ? AND object_type = ? AND object_name = ? FOR UPDATE');
             $stmt->execute([$registry, $type, $name]);

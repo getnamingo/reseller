@@ -314,9 +314,12 @@ try {
     for($i=0;$i<55;++$i){$pdo->prepare("INSERT INTO object_ownership (registry_id,object_type,object_name,reseller_id,active) VALUES (?,'domain',?,?,1)")->execute([$registry,sprintf('page-%02d.com',$i),$b]);}
     $listing=Domains::listing($pdo,$admin,1); check(count($listing['rows'])===50 && $listing['next'],'Domain list pagination');
     check(count(Domains::listing($pdo,$actor,1)['rows'])===7,'Pagination keeps reseller scope');
+    // The fixture rewinds to a migration from before payment orders referenced the operations table.
+    $pdo->exec('DROP TABLE wallet_payments');
     $pdo->exec('DROP TABLE panel_domain_operations'); $pdo->exec("DELETE FROM schema_migrations WHERE version='007_panel_domains'");
-    $pdo->exec(file_get_contents(dirname(__DIR__).'/database/007_panel_domains.sql'));
-    $pdo->exec(file_get_contents(dirname(__DIR__).'/database/007_panel_domains.sql'));
+    $schema = file_get_contents(dirname(__DIR__).'/database/schema.sql');
+    $pdo->exec($schema);
+    $pdo->exec($schema);
     check(value("SELECT COUNT(*) FROM schema_migrations WHERE version='007_panel_domains'")==='1','Upgrade migration repeats safely');
     echo "PASS: {$checks} domain workflow assertions\n";
 } finally {

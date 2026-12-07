@@ -85,7 +85,7 @@ final class StripeGateway implements PaymentGateway
                     'price_data' => [
                         'currency' => strtolower($payment['currency']),
                         'unit_amount' => (int) $payment['minor_units'],
-                        'product_data' => ['name' => $payment['order_id'] === null ? 'Wallet top-up' : 'Domain registration'],
+                        'product_data' => ['name' => $payment['label'] ?? 'Wallet top-up'],
                     ],
                 ]],
             ], ['idempotency_key' => 'namingo-checkout-' . $payment['id']]);
