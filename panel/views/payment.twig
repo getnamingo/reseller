@@ -1,0 +1,13 @@
+{% extends 'layouts/app.twig' %}
+{% block content %}
+<div class="card card-body">
+  <p class="h2">{{ payment.amount }} {{ payment.currency }}</p>
+  {% if payment.status == 'open' %}
+    <p>Waiting for payment confirmation.</p>
+    {% if stripe_enabled %}<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary" name="action" value="checkout">Continue to Stripe Checkout</button></form>{% endif %}
+  {% elseif payment.status == 'paid' %}<p>Payment confirmed and credited to your wallet.</p>
+  {% elseif payment.status == 'expired' %}<p>Checkout expired. Start a new payment from your wallet.</p>
+  {% else %}<p>{{ payment.status|replace({'_': ' '})|capitalize }}</p>{% endif %}
+</div>
+<p class="mt-3"><a href="{{ payment.order_id ? '/orders/' ~ payment.order_id : '/wallet' }}">{{ payment.order_id ? 'View registration order' : 'Back to wallet' }}</a> · <a href="/payments/{{ payment.id }}">Refresh status</a></p>
+{% endblock %}

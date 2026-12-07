@@ -138,6 +138,113 @@ final class Domains
         });
     }
 
+    public static function checkoutEnabled(array $actor): bool
+    {
+        return (int) $actor['role'] === 1 && Config::get('PLATFORM_MODE') === 'registrar';
+    }
+
+    public static function prepareOrder(PDO $pdo, array $actor, array $input): string
+    {
+        $id = DomainParams::text($input, 'key');
+        if (!Util::isUuid($id)) {
+            throw new ApiException(422, 'invalid_key', 'Reload the registration form before submitting.');
+        }
+        $name = Ownership::name(DomainParams::text($input, 'domains'), 'domain');
+        $owner = $actor['id'];
+        unset($input['csrf']);
+        $hash = hash('sha256', Util::canonicalJson($input));
+        return self::locked($pdo, $owner, static function () use ($pdo, $actor, $input, $id, $name, $owner, $hash): string {
+            $existing = PanelData::rows($pdo, 'SELECT reseller_id, request_hash, order_price FROM panel_domain_operations WHERE id = ?', [$id])[0] ?? null;
+            if ($existing !== null) {
+                if ($existing['reseller_id'] !== $owner || $existing['order_price'] === null || !hash_equals($existing['request_hash'], $hash)) {
+                    throw new ApiException(409, 'idempotency_conflict', 'Reload the form to start a new order.');
+                }
+                return $id;
+            }
+            $route = PanelData::checkRoutes($pdo, $owner, [$name])[0];
+            $registry = $route['registry_id'] ?? throw new ApiException(422, 'domain_unavailable', $route['reason']);
+            $profile = PanelData::rows($pdo, 'SELECT profile FROM registries WHERE id = ?', [$registry])[0]['profile'];
+            $years = DomainParams::years($input);
+            if ($years > 1 && in_array($profile, ['LV', 'NO'], true)) {
+                throw new ApiException(422, 'unsupported_period', 'This registry supports one-year registrations.');
+            }
+            $steps = DomainParams::plan($profile, 'create', $name, $input);
+            // The create result decides the order. The domain page handles later info refreshes.
+            array_pop($steps);
+            [$price, $currency] = Ledger::price($pdo, $registry, $owner, 'domain.create',
+                ['domainname' => $name, 'period' => $years], $actor['currency']);
+            if ($currency !== $actor['currency']) {
+                throw new ApiException(409, 'currency_mismatch', 'The domain price currency must match your wallet.');
+            }
+            self::throttle($pdo, $owner);
+            $check = Ledger::createJob($pdo, $owner, $registry, 'domain.check', 'order-check-' . $id, ['domains' => [$name]]);
+            $data = ['action' => 'create', 'steps' => $steps, 'message' => '', 'check' => $check['job_id'], 'years' => $years];
+            [$nonce, $cipher] = Crypto::encrypt(Util::json($data), 'panel-domain:' . $id);
+            $pdo->prepare("INSERT INTO panel_domain_operations
+                (id, batch_id, reseller_id, registry_id, domainname, request_hash, status, data_nonce, data_cipher, order_price, order_currency)
+                VALUES (?, ?, ?, ?, ?, ?, 'review', ?, ?, ?, ?)")
+                ->execute([$id, $id, $owner, $registry, $name, $hash, $nonce, $cipher, $price, $currency]);
+            return $id;
+        });
+    }
+
+    public static function order(PDO $pdo, string $owner, string $id, bool $lock = false): array
+    {
+        $row = PanelData::rows($pdo, 'SELECT o.* FROM panel_domain_operations o
+            WHERE o.id = ? AND o.reseller_id = ? AND o.order_price IS NOT NULL' . ($lock ? ' FOR UPDATE' : ''), [$id, $owner])[0] ?? null;
+        if ($row === null) {
+            throw new ApiException(404, 'order_not_found', 'Registration order was not found.');
+        }
+        return self::decode($row);
+    }
+
+    public static function orderAvailability(PDO $pdo, array $order): string
+    {
+        if (strtotime($order['created_at'] . ' UTC') < time() - 1200) {
+            return 'expired';
+        }
+        $check = Ledger::fetchJob($pdo, $order['data']['check'], $order['reseller_id']);
+        if ($check['status'] === 'succeeded') {
+            foreach ($check['result']['domains'] ?? [] as $domain) {
+                if (is_array($domain) && strtolower($domain['name'] ?? '') === $order['domainname']) {
+                    return in_array($domain['avail'] ?? null, [1, '1', true], true) ? 'available' : 'unavailable';
+                }
+            }
+            return 'unavailable';
+        }
+        return in_array($check['status'], ['queued', 'processing', 'pending'], true) ? 'checking' : 'unavailable';
+    }
+
+    public static function requireReviewable(PDO $pdo, array $order): void
+    {
+        if ($order['status'] !== 'review' || self::orderAvailability($pdo, $order) !== 'available') {
+            throw new ApiException(409, 'order_unavailable', 'The order is no longer payable. Check the order status or request a fresh quote.');
+        }
+
+        $params = ['domainname' => $order['domainname'], 'period' => $order['data']['years']];
+        Access::domains($pdo, $order['registry_id'], $order['reseller_id'], 'domain.create', $params);
+        [$price, $currency] = Ledger::price($pdo, $order['registry_id'], $order['reseller_id'], 'domain.create', $params, $order['order_currency']);
+        if ($price !== $order['order_price'] || $currency !== $order['order_currency']) {
+            throw new ApiException(409, 'price_changed', 'The registration price changed. Request a new quote.');
+        }
+    }
+
+    public static function payOrderFromWallet(PDO $pdo, string $owner, string $id): void
+    {
+        $order = self::order($pdo, $owner, $id);
+        if (in_array($order['status'], self::ACTIVE, true) || $order['status'] === 'succeeded') {
+            return;
+        }
+        self::requireReviewable($pdo, $order);
+        $start = $pdo->prepare("UPDATE panel_domain_operations o JOIN wallets w ON w.reseller_id = o.reseller_id
+            SET o.status = 'prepared' WHERE o.id = ? AND o.status = 'review' AND w.currency = o.order_currency
+                AND w.available_balance >= o.order_price");
+        $start->execute([$id]);
+        if ($start->rowCount() !== 1) {
+            throw new ApiException(409, 'wallet_checkout_unavailable', 'Check your wallet balance and current order status before continuing.');
+        }
+    }
+
     private static function followup(PDO $pdo, string $owner, string $registry, string $name, array $step): bool
     {
         $parent = PanelData::rows($pdo, "SELECT j.*, o.active AS owned_active FROM object_ownership o
@@ -185,7 +292,13 @@ final class Domains
                         }
                     }
                     self::throttle($pdo, $actor['id']);
-                    $job = Ledger::createJob($pdo, $row['reseller_id'], $row['registry_id'], $step['command'], 'panel-domain-' . $row['id'] . '-' . $i, $step['params']);
+                    $quote = null;
+                    if (($row['order_price'] ?? null) !== null) {
+                        $quote = ['amount' => str_starts_with($step['command'], 'domain.create') ? $row['order_price'] : '0.0000',
+                            'currency' => $row['order_currency']];
+                    }
+                    $job = Ledger::createJob($pdo, $row['reseller_id'], $row['registry_id'], $step['command'],
+                        'panel-domain-' . $row['id'] . '-' . $i, $step['params'], $quote);
                     $step['job_uuid'] = $job['job_id'];
                     // Save immediately. A crash before this save still recovers the same ledger job by key.
                     self::save($pdo, $row);

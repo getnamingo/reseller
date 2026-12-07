@@ -30,7 +30,9 @@ ini_set('log_errors', '1');
 $root = dirname(__DIR__);
 require $root . '/vendor/autoload.php';
 Config::load($root);
-PanelSession::start($root);
+if (parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) !== '/payments/stripe/webhook') {
+    PanelSession::start($root);
+}
 
 $app = AppFactory::create();
 $view = Twig::create(__DIR__ . '/views', ['cache' => false, 'autoescape' => 'html', 'strict_variables' => false]);

@@ -12,6 +12,7 @@ In this guide:
 - [Pricing in the control panel](#pricing-in-the-control-panel)
 - [Registration and password recovery](#registration-and-password-recovery)
 - [Reseller account and access](#reseller-account-and-access)
+- [Stripe payments and registration orders](#stripe-payments-and-registration-orders)
 - [Deposit and job administration](#deposit-and-job-administration)
 - [Managing registries, TLDs and permissions](#managing-registries-tlds-and-permissions)
 - [Managing resellers](#managing-resellers)
@@ -54,7 +55,7 @@ own row. TLD search filters rows locally; Export CSV downloads the matching rows
 with quoted cells and spreadsheet formula protection. Legacy DNSSEC and period-0
 transfer prices are excluded from both the table and API price listings.
 Filtering `/v1/prices` by `command=domain.create_dnssec` returns shared registration rows.
-The Wallet page also submits deposit requests through the API in the wallet currency.
+The Wallet page also submits manual deposit requests through the API in the wallet currency.
 Keep the same request/payment reference when retrying; funds are credited only after
 administrator approval following independent verification of payment.
 The panel offers scoped restoration, restore-report and transfer query/cancellation
@@ -189,6 +190,52 @@ Tabler data grid, followed by the full **Registry and TLD access** table. The ta
 retains registry UUID/profile and all registry/access/TLD permission flags. Both sections
 are scoped to the signed-in reseller and remain read-only. The separate Access menu
 item is removed, and `/access` redirects to `/account` for existing bookmarks.
+
+### Stripe payments and registration orders
+
+The Wallet page offers Stripe Checkout in both modes when Stripe is configured.
+Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in `.env`. `STRIPE_CURRENCIES` lists
+the wallet currencies you accept through Stripe and defaults to EUR, USD, GBP,
+UAH and RON. Stripe must support those currencies for your account. The standard
+upgrader installs the Stripe SDK and applies the database changes. Use test
+credentials on a separate non-production installation with `APP_ENV=local`.
+
+Configure a Stripe webhook at `PANEL_ORIGIN/payments/stripe/webhook` with snapshot
+events enabled. Subscribe to:
+
+- `checkout.session.completed`
+- `checkout.session.async_payment_succeeded`
+- `checkout.session.expired`
+- `refund.created`
+- `refund.updated`
+- `refund.failed`
+
+The webhook verifies signatures against the raw request body and matches paid
+sessions to the local payment reference, amount and currency before settlement.
+Returning from Checkout only displays payment status. Stripe Checkout starts with
+card payments. If Stripe rejects an amount or the precision cannot be represented
+exactly, use a wallet top-up and pay with wallet credit.
+
+In registrar mode, **Domains → Register domain** creates a single-domain order
+and requests a free availability check. Review the term and configured price once
+availability is confirmed. The quote is valid for 20 minutes to begin checkout.
+Pay with sufficient wallet credit or pay the full order amount with Stripe. The
+verified payment credits the wallet and releases the order to the existing EPP
+worker in one transaction. The worker charges the reviewed price through the
+existing wallet hold. A price change or definitive registration failure releases
+the order funds back to the wallet. An uncertain registry result retains its hold
+until reconciliation.
+
+A definitively failed, directly paid order offers a refund to the original
+payment method while the payment amount remains available in the wallet.
+Request refunds from the order page so the same wallet ledger reserves and
+settles the amount. Failed refunds release the reservation. The order page lets
+you retry an unconfirmed refund submission within 23 hours using the same
+provider request key. Refunds made outside the application, disputes, and older
+uncertain submissions require operator reconciliation.
+
+The regression test is `php tests/payments.php` with the documented `TEST_MYSQL_*`
+settings. It uses a mocked Stripe API and the SDK's real webhook verification.
 
 ### Deposit and job administration
 

@@ -65,6 +65,9 @@ final class PanelController
     {
         $path = $this->requestPath = $request->getUri()->getPath();
         $method = $request->getMethod();
+        if ($path === '/payments/stripe/webhook') {
+            return $this->stripeWebhook($request, $response);
+        }
         $input = $request->getParsedBody();
         $input = is_array($input) ? $input : [];
         $ip = (string) ($request->getServerParams()['REMOTE_ADDR'] ?? 'unknown');
@@ -123,6 +126,26 @@ final class PanelController
                 Auth::revoke($this->pdo, $this->user['token_id']);
                 PanelSession::clear();
                 return $this->redirect($response, '/login');
+            }
+            if ($path === '/wallet/checkout' && $method === 'POST') {
+                $service = Payments::stripe($this->pdo);
+                $payment = $service->startDeposit($this->user, $input['reference'] ?? null, $input['amount'] ?? null);
+                return $this->openCheckout($response, $service, $payment, '/payments/' . $payment['id']);
+            }
+            if (preg_match('#^/payments/([a-f0-9-]{36})$#D', $path, $match)) {
+                return $this->paymentPage($request, $response, $match[1], $input);
+            }
+            if ($path === '/orders') {
+                if ($method !== 'GET') {
+                    throw new ApiException(405, 'method_not_allowed', 'This page is read-only.');
+                }
+                return $this->render($response, 'orders.twig', ['title' => 'Registration orders',
+                    'orders' => PanelData::rows($this->pdo, "SELECT id, domainname, order_price, order_currency, status, created_at
+                        FROM panel_domain_operations WHERE reseller_id = ? AND order_price IS NOT NULL
+                        ORDER BY created_at DESC, id DESC LIMIT 50", [$this->user['id']])]);
+            }
+            if (preg_match('#^/orders/([a-f0-9-]{36})$#D', $path, $match)) {
+                return $this->orderPage($request, $response, $match[1], $input);
             }
             if (preg_match('#^(/admin)?/support(?:/([a-f0-9-]{36}))?$#D', $path, $match)) {
                 $admin = ($match[1] ?? '') === '/admin';
@@ -319,6 +342,116 @@ final class PanelController
         }
     }
 
+
+    private function stripeWebhook(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
+    {
+        if ($request->getMethod() !== 'POST') {
+            return $response->withStatus(405)->withHeader('Allow', 'POST');
+        }
+        $limit = Config::int('API_MAX_BODY_BYTES', 262144);
+        if ($request->getBody()->getSize() > $limit) {
+            return $response->withStatus(413);
+        }
+        $payload = (string) $request->getBody();
+        if (strlen($payload) > $limit) {
+            return $response->withStatus(413);
+        }
+        try {
+            Payments::stripe($this->pdo)->webhook($payload, $request->getHeaderLine('Stripe-Signature'));
+            return $response->withStatus(204);
+        } catch (ApiException $e) {
+            return $response->withStatus($e->httpStatus);
+        } catch (Throwable $e) {
+            error_log('stripe.settlement_failed type=' . get_class($e));
+            return $response->withStatus(503);
+        }
+    }
+
+    private function openCheckout(ResponseInterface $response, Payments $service, array $payment, string $path): ResponseInterface
+    {
+        try {
+            $destination = $service->checkout($payment) ?? $path;
+        } catch (ApiException $e) {
+            $_SESSION['flash'] = $e->getMessage();
+            $destination = $path;
+        }
+        return $this->redirect($response->withHeader('Cache-Control', 'no-store'), $destination);
+    }
+
+    private function paymentPage(ServerRequestInterface $request, ResponseInterface $response, string $id, array $input): ResponseInterface
+    {
+        $path = '/payments/' . $id;
+        $payment = Payments::find($this->pdo, $id, $this->user['id']);
+        if ($request->getMethod() === 'POST') {
+            $service = Payments::stripe($this->pdo);
+            if (($input['action'] ?? null) === 'refund') {
+                try {
+                    $service->refund($this->user['id'], $id);
+                } catch (ApiException $e) {
+                    $_SESSION['flash'] = $e->getMessage();
+                }
+                return $this->redirect($response, $payment['order_id'] === null ? $path : '/orders/' . $payment['order_id']);
+            }
+            if (($input['action'] ?? null) !== 'checkout') {
+                throw new ApiException(422, 'invalid_action', 'Choose an available payment action.');
+            }
+            return $this->openCheckout($response, $service, $payment, $path);
+        }
+        return $this->render($response->withHeader('Cache-Control', 'no-store'), 'payment.twig', [
+            'title' => 'Wallet payment', 'payment' => $payment, 'stripe_enabled' => StripeGateway::enabled(),
+        ]);
+    }
+
+    private function orderPage(ServerRequestInterface $request, ResponseInterface $response, string $id, array $input): ResponseInterface
+    {
+        $owner = $this->user['id'];
+        $path = '/orders/' . $id;
+        $order = Domains::order($this->pdo, $owner, $id);
+        if ($request->getMethod() === 'POST') {
+            if (!Domains::checkoutEnabled($this->user)) {
+                throw new ApiException(403, 'order_unavailable', 'Registration checkout is available for registrar customers.');
+            }
+            if (($input['action'] ?? null) === 'wallet') {
+                try {
+                    Domains::payOrderFromWallet($this->pdo, $owner, $id);
+                } catch (ApiException $e) {
+                    $_SESSION['flash'] = $e->getMessage();
+                }
+                return $this->redirect($response, $path);
+            }
+            if (($input['action'] ?? null) !== 'stripe') {
+                throw new ApiException(422, 'invalid_action', 'Choose a payment method.');
+            }
+            $service = Payments::stripe($this->pdo);
+            try {
+                $payment = $service->startOrder($owner, $id);
+            } catch (ApiException $e) {
+                $_SESSION['flash'] = $e->getMessage();
+                return $this->redirect($response, $path);
+            }
+            return $this->openCheckout($response, $service, $payment, $path);
+        }
+        $payment = PanelData::rows($this->pdo, 'SELECT id, status, amount, currency, provider_refund
+            FROM wallet_payments WHERE order_id = ? AND reseller_id = ? ORDER BY created_at DESC, id DESC LIMIT 1', [$id, $owner])[0] ?? null;
+        $price = $order['order_price'];
+        $lastStep = $order['data']['steps'][array_key_last($order['data']['steps'])];
+        foreach ($order['data']['steps'] as $step) {
+            if (in_array($step['status'], ['rejected', 'unknown'], true)) {
+                $lastStep = $step;
+                break;
+            }
+        }
+        return $this->render($response->withHeader('Cache-Control', 'no-store'), 'order.twig', [
+            'title' => 'Register ' . $order['domainname'],
+            'id' => $id, 'domain' => $order['domainname'], 'registry_id' => $order['registry_id'], 'status' => $order['status'],
+            'years' => $order['data']['years'], 'price' => $price, 'currency' => $order['order_currency'],
+            'availability' => $order['status'] === 'review' ? Domains::orderAvailability($this->pdo, $order) : null,
+            'enough_wallet' => Util::compareMoney($this->user['available_balance'], $price) >= 0,
+            'stripe_enabled' => StripeGateway::enabled(), 'payment' => $payment,
+            'checkout_enabled' => Domains::checkoutEnabled($this->user),
+            'job_id' => $lastStep['job_uuid'], 'message' => $lastStep['message'] ?? '',
+        ]);
+    }
 
     private function accountAccess(ServerRequestInterface $request, ResponseInterface $response, string $page, array $input, string $ip): ResponseInterface
     {
@@ -535,7 +668,14 @@ final class PanelController
         $actor = $admin ? $this->user : array_replace($this->user, ['role' => 1]);
         $domain = $registry === null ? null : Domains::owned($this->pdo, $actor, $registry, $name);
         $url = $domain === null ? $path : $path . '/' . $domain['registry_id'] . '/' . $domain['object_name'];
+        $retail = !$admin && $domain === null && Domains::checkoutEnabled($this->user);
         if ($request->getMethod() === 'POST') {
+            if ($retail) {
+                if (($input['action'] ?? null) !== 'create') {
+                    throw new ApiException(422, 'invalid_action', 'Choose a domain registration.');
+                }
+                return $this->redirect($response, '/orders/' . Domains::prepareOrder($this->pdo, $actor, $input));
+            }
             $batch = Domains::submit($this->pdo, $actor, $input, $ip, $domain);
             return $this->redirect($response, $url . '?batch=' . $batch);
         }
@@ -557,7 +697,11 @@ final class PanelController
         $data = ['title' => $admin ? 'Manage domains' : 'Your domains', 'section' => $admin ? 'domains' : null,
             'path' => $path, 'url' => $url, 'key' => Util::uuid(), 'operations' => $public, 'pending' => $pending,
             'version' => $version, 'batch' => $batch, 'page' => $this->page($request),
-            'resellers' => $admin ? PanelData::rows($this->pdo, 'SELECT id, username FROM resellers ORDER BY username') : []];
+            'resellers' => $admin ? PanelData::rows($this->pdo, 'SELECT id, username FROM resellers ORDER BY username') : [],
+            'retail_checkout' => $retail,
+            'registration_form_open' => $retail && array_key_exists('register', $request->getQueryParams()),
+            'registration_name' => $retail && is_string($request->getQueryParams()['register'] ?? null) ? $request->getQueryParams()['register'] : '',
+        ];
         if ($domain !== null) {
             $allOps = $batch === null ? $ops : Domains::operations($this->pdo, $actor, null, $domain);
             $info = Domains::info($allOps); $contacts = [];
@@ -742,7 +886,10 @@ final class PanelController
                 $data += ['title' => 'Wallet and ledger', 'rows' => PanelData::rows($this->pdo,
                     "SELECT kind, available_delta, held_delta, available_after, held_after, currency, description, created_at FROM ledger_entries WHERE reseller_id = ? ORDER BY created_at DESC, id DESC LIMIT 51 OFFSET {$offset}", [$id]),
                     'columns' => ['kind' => 'Type', 'available_delta' => 'Available change', 'held_delta' => 'Held change', 'available_after' => 'Available after', 'held_after' => 'Held after', 'currency' => 'Currency', 'description' => 'Description', 'created_at' => 'Date'],
-                    'deposits' => PanelData::rows($this->pdo, 'SELECT id, client_reference, amount, currency, status, created_at FROM deposit_requests WHERE reseller_id = ? ORDER BY created_at DESC LIMIT 50', [$id]), 'deposit_reference' => Util::uuid(), 'paginate' => true];
+                    'deposits' => PanelData::rows($this->pdo, 'SELECT id, client_reference, amount, currency, status, created_at FROM deposit_requests WHERE reseller_id = ? ORDER BY created_at DESC LIMIT 50', [$id]), 'deposit_reference' => Util::uuid(), 'paginate' => true,
+                    'stripe_enabled' => StripeGateway::enabled(),
+                    'payments' => PanelData::rows($this->pdo, 'SELECT id, order_id, amount, currency, status, created_at
+                        FROM wallet_payments WHERE reseller_id = ? ORDER BY created_at DESC, id DESC LIMIT 25', [$id])];
                 break;
 
             case '/checks':
@@ -755,7 +902,7 @@ final class PanelController
                 }
                 return $this->render($response, 'checks.twig', $data + ['title' => 'Domain availability', 'key' => Util::uuid(),
                     'access' => PanelData::access($this->pdo, $id), 'batch' => $query['batch'] ?? null,
-                    'results' => $results, 'pending' => $pending,
+                    'results' => $results, 'pending' => $pending, 'retail_checkout' => Domains::checkoutEnabled($this->user),
                     'jobs' => PanelData::rows($this->pdo, "SELECT id AS check_id, status, price, currency, created_at FROM epp_jobs WHERE reseller_id = ? AND command = 'domain.check' ORDER BY created_at DESC LIMIT 50", [$id])]);
             default:
                 throw new ApiException(404, 'not_found', 'Page was not found.');

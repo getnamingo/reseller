@@ -1,0 +1,43 @@
+{% extends 'layouts/app.twig' %}
+{% block content %}
+<div class="card card-body mb-3">
+  <p class="h2">{{ price }} {{ currency }}</p>
+  <p>{{ years }} {{ years == 1 ? 'year' : 'years' }} · Available wallet balance {{ user.available_balance }} {{ user.currency }}</p>
+  {% if status == 'review' %}
+    {% if availability == 'checking' %}
+      <p>Waiting for the registry availability check.</p>
+    {% elseif availability == 'expired' %}
+      <p>This quote expired. <a href="/domains?register={{ domain|url_encode }}#create-domain">Get a fresh quote</a>.</p>
+    {% elseif availability == 'unavailable' %}
+      <p>The registry did not confirm availability. <a href="/domains?register={{ domain|url_encode }}#create-domain">Choose a domain or try another check</a>.</p>
+    {% elseif checkout_enabled %}
+      <form class="btn-list" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+        {% if enough_wallet %}<button class="btn btn-primary" name="action" value="wallet">Register with wallet credit</button>{% endif %}
+        {% if stripe_enabled and price != '0.0000' %}<button class="btn {{ enough_wallet ? 'btn-outline-primary' : 'btn-primary' }}" name="action" value="stripe">Pay for this order with Stripe</button>{% endif %}
+        {% if not enough_wallet %}<a class="btn btn-outline-primary" href="/wallet">Add funds to wallet</a>{% endif %}
+      </form>
+    {% endif %}
+  {% elseif status == 'checkout' %}
+    <p>Waiting for Stripe to confirm payment.</p>
+    {% if stripe_enabled and checkout_enabled %}<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary" name="action" value="stripe">Continue to Stripe Checkout</button></form>{% endif %}
+  {% elseif status == 'succeeded' %}
+    <p><a href="/domains/{{ registry_id }}/{{ domain }}">Domain registered</a>.</p>
+  {% elseif status == 'rejected' %}
+    <p>The registration failed. Any funds credited for this order are available in your wallet unless a refund is in progress or complete.</p>
+    {% if message %}<p class="text-secondary">{{ message }}</p>{% endif %}
+    {% if payment.status == 'refunded' %}<p>Refunded to the original payment method.</p>
+    {% elseif payment.status == 'refund_failed' %}<p>The refund failed and the funds are available in your wallet. <a href="/support">Contact support</a> for help.</p>
+    {% elseif payment.status == 'refund_pending' and payment.provider_refund %}<p>Refund in progress.</p>
+    {% elseif stripe_enabled and payment.status in ['paid', 'refund_pending'] %}
+      <form method="post" action="/payments/{{ payment.id }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-outline-primary" name="action" value="refund">{{ payment.status == 'refund_pending' ? 'Retry refund request' : 'Refund to original payment method' }}</button>
+      </form>
+    {% else %}<p><a href="/wallet">View wallet</a> · <a href="/support">Contact support</a></p>{% endif %}
+  {% elseif status == 'unknown' %}
+    <p>The registry outcome is uncertain and requires reconciliation.</p>
+  {% else %}
+    <p>Registration is in progress.</p>
+  {% endif %}
+</div>
+<p><a href="/orders">Registration orders</a> · <a href="/orders/{{ id }}">Refresh status</a>{% if job_id %} · <a href="/jobs/{{ job_id }}">View registry job</a>{% endif %}</p>
+{% endblock %}

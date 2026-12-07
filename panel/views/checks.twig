@@ -4,7 +4,7 @@
 {% if batch %}
 <div class="card mb-4" id="availability-results" data-pending="{{ pending ? 'true' : 'false' }}" data-poll-url="/checks?batch={{ batch }}&amp;format=json"><div class="card-header"><h2 class="card-title">Availability results</h2></div>
 <div class="table-responsive"><table class="table"><thead><tr><th>Domain</th><th>Registry</th><th>Result</th><th>Reason</th></tr></thead><tbody>
-{% for row in results %}<tr><td>{{ row.name }}</td><td>{% if row.job_uuid %}<a href="/checks/{{ row.job_uuid }}">{{ row.registry }}</a>{% else %}{{ row.registry ?? '—' }}{% endif %}</td><td>{{ row.status in ['Queued', 'Processing', 'Pending'] ? 'Checking…' : row.status }}</td><td>{{ row.reason }}</td></tr>{% endfor %}
+{% for row in results %}<tr><td>{{ row.name }}</td><td>{% if row.job_uuid %}<a href="/checks/{{ row.job_uuid }}">{{ row.registry }}</a>{% else %}{{ row.registry ?? '—' }}{% endif %}</td><td>{{ row.status in ['Queued', 'Processing', 'Pending'] ? 'Checking…' : row.status }}</td><td>{{ row.reason }}{% if retail_checkout and row.status == 'Available' %} <a href="/domains?register={{ row.name|url_encode }}#create-domain">Register</a>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
 <div class="card-footer"><a class="btn btn-primary" href="/checks?batch={{ batch }}">Refresh results</a> <span class="text-secondary" data-poll-message role="status">{{ pending ? 'Checking… Results update automatically.' : 'Checks complete.' }} Refreshing only reads existing checks.</span></div></div>
 <script src="/checks.js" defer></script>
