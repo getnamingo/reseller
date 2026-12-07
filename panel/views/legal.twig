@@ -1,0 +1,8 @@
+{% extends 'layouts/app.twig' %}
+{% block content %}
+<article class="card card-body">
+  {% if not user %}<h1 class="h2">{{ title }}</h1>{% endif %}
+  {% include document with {labels: labels} only %}
+</article>
+{% if not user %}<p class="text-center mt-3"><a href="/login">Back to sign in</a></p>{% endif %}
+{% endblock %}

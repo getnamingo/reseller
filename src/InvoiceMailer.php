@@ -26,17 +26,7 @@ final class InvoiceMailer
 {
     public static function message(array $invoice, string $id, string $pdf): PHPMailer
     {
-        $mail=new PHPMailer(true); $mail->isSMTP();
-        $host=Config::required('SMTP_HOST'); $security=Config::get('SMTP_SECURITY','tls');
-        if (!in_array($security,['tls','smtps','none'],true) || preg_match('/^[A-Za-z0-9.:-]+$/D',$host)!==1
-            || $security==='none' && !in_array($host,['localhost','127.0.0.1','::1'],true)) {
-            throw new \RuntimeException('Configure SMTP with TLS, or an unencrypted loopback relay.');
-        }
-        $mail->Host=$host; $mail->Port=Config::int('SMTP_PORT',587); $mail->Timeout=30; $mail->CharSet='UTF-8';
-        $mail->SMTPSecure=$security==='none' ? '' : ($security==='smtps' ? PHPMailer::ENCRYPTION_SMTPS : PHPMailer::ENCRYPTION_STARTTLS);
-        $mail->SMTPAutoTLS=$security!=='none'; $mail->SMTPDebug=0;
-        $mail->Username=Config::get('SMTP_USERNAME',''); $mail->SMTPAuth=$mail->Username!=='';
-        if ($mail->SMTPAuth) { $mail->Password=Config::required('SMTP_PASSWORD'); }
+        $mail = Smtp::create();
         $mail->setFrom($invoice['seller']['email'],$invoice['seller']['name']);
         $mail->addAddress($invoice['customer']['billing_email'],$invoice['customer']['company']);
         $mail->Subject='Invoice '.$invoice['number'].' — '.substr($invoice['period_start'],0,7);

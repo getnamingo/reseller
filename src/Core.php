@@ -371,6 +371,37 @@ final class Audit
 
 final class Auth
 {
+    public static function hashPassword(mixed $password, mixed $confirm): string
+    {
+        if (!is_string($password) || strlen($password) < 14 || strlen($password) > 1024
+            || !is_string($confirm) || !hash_equals($password, $confirm)) {
+            throw new ApiException(422, 'invalid_password', 'Passwords must match and contain 14–1024 bytes.');
+        }
+        return password_hash($password, PASSWORD_ARGON2ID);
+    }
+
+    // Call within the transaction that owns account creation.
+    public static function createAccount(PDO $pdo, string $username, string $hash, string $currency, string $email = ''): string
+    {
+        $id = Util::uuid();
+        $pdo->prepare('INSERT INTO resellers (id, username, email, password_hash, currency, role) VALUES (?, ?, ?, ?, ?, 1)')
+            ->execute([$id, $username, $email, $hash, $currency]);
+        $pdo->prepare('INSERT INTO wallets (reseller_id, currency) VALUES (?, ?)')->execute([$id, $currency]);
+        return $id;
+    }
+
+    // Call within the transaction that owns the password change.
+    public static function replacePassword(PDO $pdo, string $id, string $hash): bool
+    {
+        $stmt = $pdo->prepare('UPDATE resellers SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?');
+        $stmt->execute([$hash, $id]);
+        if ($stmt->rowCount() !== 1) {
+            return false;
+        }
+        $pdo->prepare('UPDATE auth_tokens SET revoked_at = UTC_TIMESTAMP(6) WHERE reseller_id = ? AND revoked_at IS NULL')->execute([$id]);
+        return true;
+    }
+
     public static function login(PDO $pdo, string $username, string $password, string $ip): array
     {
         // Shared, persistent limit for API and PHP-FPM panel logins; never trust forwarding headers here.

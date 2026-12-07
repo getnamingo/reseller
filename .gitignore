@@ -6,3 +6,6 @@
 
 /var/
 /panel/public/assets/
+
+/panel/views/terms.custom.twig
+/panel/views/privacy.custom.twig

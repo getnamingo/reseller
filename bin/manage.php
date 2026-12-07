@@ -287,6 +287,8 @@ try {
         case 'auth:prune':
             $pdo->exec('DELETE FROM auth_login_limits WHERE window_started < UTC_TIMESTAMP(6) - INTERVAL 1 DAY');
             $pdo->exec('DELETE FROM auth_tokens WHERE expires_at < UTC_TIMESTAMP(6) - INTERVAL 1 DAY');
+            $pdo->exec('DELETE FROM panel_auth_limits WHERE window_started < UTC_TIMESTAMP(6) - INTERVAL 1 DAY');
+            $pdo->exec('DELETE FROM panel_account_links WHERE expires_at <= UTC_TIMESTAMP(6)');
             echo "Expired login limits and tokens pruned.\n";
             break;
 
