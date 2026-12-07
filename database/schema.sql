@@ -505,3 +505,38 @@ CREATE TABLE IF NOT EXISTS panel_totp_recovery_codes (
 ) ENGINE=InnoDB;
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('016_totp_recovery_codes');
+
+ALTER TABLE resellers
+    ADD COLUMN IF NOT EXISTS auto_renew_domains TINYINT(1) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS renewal_reminders TINYINT(1) NOT NULL DEFAULT 1;
+
+ALTER TABLE object_ownership
+    ADD COLUMN IF NOT EXISTS auto_renew_override TINYINT(1) NULL,
+    ADD COLUMN IF NOT EXISTS domain_expires_on DATE NULL,
+    ADD COLUMN IF NOT EXISTS expiry_checked_at DATETIME(6) NULL,
+    ADD COLUMN IF NOT EXISTS expiry_refresh_at DATETIME(6) NULL,
+    ADD INDEX IF NOT EXISTS idx_domain_expiry (object_type, active, domain_state, domain_expires_on),
+    ADD INDEX IF NOT EXISTS idx_domain_expiry_refresh (object_type, active, domain_state, expiry_refresh_at);
+
+CREATE TABLE IF NOT EXISTS domain_renewal_cycles (
+    reseller_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    registry_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    domainname VARCHAR(253) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    expires_on DATE NOT NULL,
+    job_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    failure_code VARCHAR(64) NULL,
+    retry_at DATETIME(6) NULL,
+    month_notice_at DATETIME(6) NULL,
+    week_notice_at DATETIME(6) NULL,
+    expired_notice_at DATETIME(6) NULL,
+    problem_notice_at DATETIME(6) NULL,
+    notice_retry_at DATETIME(6) NULL,
+    reported_status VARCHAR(16) NULL,
+    PRIMARY KEY (reseller_id, registry_id, domainname, expires_on),
+    INDEX idx_renewal_cycle_job (job_id),
+    CONSTRAINT fk_renewal_cycle_account FOREIGN KEY (reseller_id) REFERENCES resellers(id),
+    CONSTRAINT fk_renewal_cycle_registry FOREIGN KEY (registry_id) REFERENCES registries(id),
+    CONSTRAINT fk_renewal_cycle_job FOREIGN KEY (job_id) REFERENCES epp_jobs(id)
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('017_domain_renewals');

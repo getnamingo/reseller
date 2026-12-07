@@ -2,6 +2,38 @@
 {% import 'partials/table.twig' as tables %}
 {% block content %}
 <p><a class="btn btn-primary" href="/account/billing">Edit billing details</a> <a class="btn btn-outline-primary" href="/account/security">Account security</a>{% if account_email_enabled %} <a class="btn btn-outline-primary" href="/account/recovery-email">Recovery email</a>{% endif %}</p>
+{% if user.role == 1 %}
+<div class="card mb-4">
+  <div class="card-header"><h2 class="card-title">Automatic domain renewal</h2></div>
+  <div class="card-body">
+    <form method="post" action="/account" class="row g-3 align-items-end">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="col-sm-5"><label for="account-auto-renew" class="form-label">Account default</label>
+        <select id="account-auto-renew" name="auto_renew" class="form-select">
+          <option value="0"{% if not account.auto_renew_domains %} selected{% endif %}>Off</option>
+          <option value="1"{% if account.auto_renew_domains %} selected{% endif %}>On</option>
+        </select>
+      </div>
+      <div class="col-auto"><button class="btn btn-primary">Save renewal preference</button></div>
+    </form>
+    <div class="form-hint mt-2">When enabled, Namingo renews eligible domains for one year using available wallet credit during the final seven days before expiry.</div>
+    {% if can_disable_reminders %}
+    <hr>
+    <form method="post" action="/account" class="row g-3 align-items-end">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="col-sm-5"><label for="renewal-reminders" class="form-label">Renewal and expiration emails</label>
+        <select id="renewal-reminders" name="renewal_reminders" class="form-select" aria-describedby="renewal-reminders-help">
+          <option value="1"{% if account.renewal_reminders %} selected{% endif %}>On</option>
+          <option value="0"{% if not account.renewal_reminders %} selected{% endif %}>Off</option>
+        </select>
+      </div>
+      <div class="col-auto"><button class="btn btn-outline-primary">Save reminder preference</button></div>
+    </form>
+    <div class="form-hint mt-2" id="renewal-reminders-help">If you turn these reminders off, you must send renewal and expiration notices to your customers yourself.</div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
 <div class="card mb-4"><div class="card-header"><h2 class="card-title">Account details</h2></div><div class="card-body"><div class="datagrid">
 {% for key, label in {'id':labels.account_uuid, 'username':'Username', 'display_name':'Name', 'company':'Company', 'email':'Email', 'phone':'Phone', 'address':'Address', 'country_code':'Country', 'company_number':'Company registration', 'vat_number':'VAT ID', 'billing_email':'Invoice email', 'billing_city':'City', 'billing_postcode':'Postal code', 'invoice_tax_mode':'VAT treatment', 'invoice_vat_rate':'VAT rate', 'role':'Role', 'status':'Status', 'currency':'Currency', 'created_at':'Created'} %}
 <div class="datagrid-item"><div class="datagrid-title">{{ label }}</div><div class="datagrid-content text-break{% if key == 'id' %} uuid{% endif %}">

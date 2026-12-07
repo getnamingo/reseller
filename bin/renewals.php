@@ -1,0 +1,35 @@
+#!/usr/bin/env php
+<?php
+
+/*
+ * Namingo Reseller
+ *
+ * Copyright (c) 2026 Terbora Ltd.
+ *
+ * Licensed under the PolyForm Noncommercial License 1.0.0.
+ * Commercial use requires separate written authorization.
+ * For licensing inquiries, contact hello@terbora.com.
+ *
+ * See the LICENSE file distributed with this software
+ * for the full license terms.
+ *
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ */
+
+
+use Namingo\ResellerApi\{Config, Db, DomainRenewals};
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+Config::load(dirname(__DIR__));
+
+try {
+    (new DomainRenewals(Db::pdo()))->run();
+} catch (Throwable $e) {
+    fwrite(STDERR, gmdate('c') . ' Domain renewal run failed (' . get_class($e) . ").\n");
+    exit(1);
+}

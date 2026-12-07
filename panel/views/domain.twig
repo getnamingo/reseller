@@ -11,7 +11,7 @@
 {% endif %}
 
 <div class="card mb-4"><div class="card-header"><h2 class="card-title">Domain details</h2></div><div class="card-body"><div class="datagrid">
-{% for label, value in {'Domain':domain.object_name, 'Registry':domain.registry, (labels.account_role):domain.username, 'State':domain.domain_state, 'Created':info.crDate|default('—'), 'Expires':info.exDate|default('—'), 'Updated':info.upDate|default('—'), 'Transferred':info.trDate|default('—'), 'Registry object ID':info.roid|default('—'), 'Registrant':info.registrant|default('—')} %}<div class="datagrid-item"><div class="datagrid-title">{{ label }}</div><div class="datagrid-content">{{ value }}</div></div>{% endfor %}
+{% for label, value in {'Domain':domain.object_name, 'Registry':domain.registry, (labels.account_role):domain.username, 'State':domain.domain_state, 'Created':info.crDate|default('—'), 'Expires':expiry|default('—'), 'Updated':info.upDate|default('—'), 'Transferred':info.trDate|default('—'), 'Registry object ID':info.roid|default('—'), 'Registrant':info.registrant|default('—')} %}<div class="datagrid-item"><div class="datagrid-title">{{ label }}</div><div class="datagrid-content">{{ value }}</div></div>{% endfor %}
 <div class="datagrid-item"><div class="datagrid-title">Registry statuses</div><div class="datagrid-content">{% for status in info.status|default([]) %}<span class="badge bg-secondary-lt me-1">{{ status }}</span>{% else %}—{% endfor %}</div></div>
 </div>{% if info is empty %}<div class="text-secondary mt-3">Domain information is not available yet. Use Sync domain to retrieve it.</div>{% endif %}
 </div></div>
@@ -59,6 +59,20 @@
 {% if renewal_limit is null %}<p class="text-secondary">Sync the domain to retrieve its expiry date before renewing.</p>
 {% elseif renewal_limit == 0 %}<p class="text-secondary">This domain has reached the ten-year registration limit. Renewal is not currently available.</p>
 {% else %}<p>{{ retail_checkout ? 'Review the renewal price before paying.' : 'Renew ' ~ domain.object_name ~ ' at the configured renewal price.' }} Up to {{ renewal_limit }} {{ renewal_limit == 1 ? 'year' : 'years' }} can be added to the synced expiry date without exceeding ten years from today. Registry restrictions may be stricter.</p><form method="post" action="{{ url }}">{{ form.hidden(csrf, key, 'renew') }}<label class="form-label">Years<select class="form-select" name="years">{% for i in 1..renewal_limit %}<option>{{ i }}</option>{% endfor %}</select></label>{% include 'partials/domain_native.twig' %}<button class="btn btn-primary mt-3">{{ retail_checkout ? 'Review renewal' : 'Renew at configured price' }}</button></form>{% endif %}
+{% if retail_checkout %}
+<hr>
+<form method="post" action="{{ url }}">
+  {{ form.hidden(csrf, key, 'auto-renew') }}
+  <label class="form-label" for="domain-auto-renew">Automatic renewal</label>
+  <select class="form-select" id="domain-auto-renew" name="auto_renew">
+    <option value="default"{% if domain.auto_renew_override is null %} selected{% endif %}>Follow my account default ({{ domain.auto_renew_domains ? 'On' : 'Off' }})</option>
+    <option value="1"{% if domain.auto_renew_override is not null and domain.auto_renew_override == 1 %} selected{% endif %}>On for this domain</option>
+    <option value="0"{% if domain.auto_renew_override is not null and domain.auto_renew_override == 0 %} selected{% endif %}>Off for this domain</option>
+  </select>
+  <div class="form-hint">Namingo uses available wallet credit for automatic renewals.</div>
+  <button class="btn mt-3">Save automatic renewal</button>
+</form>
+{% endif %}
 </div></div></div>
 <div class="col-lg-6" id="delete"><div class="card h-100 border-danger"><div class="card-header"><h2 class="card-title">Delete domain</h2></div><div class="card-body"><p>Request deletion of {{ domain.object_name }} at the registry. Registry restrictions and redemption rules apply.</p><form method="post" action="{{ url }}">{{ form.hidden(csrf, key, 'delete') }}<label class="form-check"><input class="form-check-input" type="checkbox" name="confirm" value="yes" required><span class="form-check-label">I confirm deletion of this domain.</span></label>{% include 'partials/domain_native.twig' %}<button class="btn btn-danger mt-3">Delete domain</button></form></div></div></div>
 </div>

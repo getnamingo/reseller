@@ -23,13 +23,18 @@ manage() {
     /usr/bin/php8.5 "$APP_DIR/bin/manage.php" "$@"
 }
 
-setup_invoicing() {
+setup_scheduled_jobs() {
   install -d -o namingo-api -g namingo-api -m 0750 /var/lib/namingo-api/data /var/lib/namingo-api/data/invoices
   touch /var/log/namingo-invoicing.log
   chown namingo-api:namingo-api /var/log/namingo-invoicing.log
   chmod 0640 /var/log/namingo-invoicing.log
   install -o root -g root -m 0644 "$APP_DIR/deploy/namingo-reseller-invoicing.cron" /etc/cron.d/namingo-reseller-invoicing
   install -o root -g root -m 0644 "$APP_DIR/deploy/namingo-reseller-invoicing.logrotate" /etc/logrotate.d/namingo-reseller-invoicing
+  touch /var/log/namingo-renewals.log
+  chown namingo-api:namingo-api /var/log/namingo-renewals.log
+  chmod 0640 /var/log/namingo-renewals.log
+  install -o root -g root -m 0644 "$APP_DIR/deploy/namingo-reseller-renewals.cron" /etc/cron.d/namingo-reseller-renewals
+  install -o root -g root -m 0644 "$APP_DIR/deploy/namingo-reseller-renewals.logrotate" /etc/logrotate.d/namingo-reseller-renewals
   systemctl enable --now cron
 }
 
@@ -103,7 +108,7 @@ apply_upgrade() {
   # install.sh deliberately removes these privileges after installation.
   db_root -e "GRANT CREATE, ALTER, INDEX, REFERENCES ON namingo_api.* TO 'namingo_api'@'127.0.0.1';"
   MIGRATION_GRANTED=1
-  setup_invoicing
+  setup_scheduled_jobs
   manage migrate
   if ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?PLATFORM_MODE[[:space:]]*=' "$APP_DIR/.env"; then
     printf '\nPLATFORM_MODE=reseller\n' >> "$APP_DIR/.env"

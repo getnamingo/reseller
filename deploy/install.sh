@@ -256,6 +256,11 @@ SQL
   chmod 0640 /var/log/namingo-invoicing.log
   install -o root -g root -m 0644 "$APP_DIR/deploy/namingo-reseller-invoicing.cron" /etc/cron.d/namingo-reseller-invoicing
   install -o root -g root -m 0644 "$APP_DIR/deploy/namingo-reseller-invoicing.logrotate" /etc/logrotate.d/namingo-reseller-invoicing
+  touch /var/log/namingo-renewals.log
+  chown namingo-api:namingo-api /var/log/namingo-renewals.log
+  chmod 0640 /var/log/namingo-renewals.log
+  install -o root -g root -m 0644 "$APP_DIR/deploy/namingo-reseller-renewals.cron" /etc/cron.d/namingo-reseller-renewals
+  install -o root -g root -m 0644 "$APP_DIR/deploy/namingo-reseller-renewals.logrotate" /etc/logrotate.d/namingo-reseller-renewals
   systemctl enable --now cron
   manage migrate
   db_root <<'SQL'

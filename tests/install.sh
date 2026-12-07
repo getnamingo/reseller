@@ -70,6 +70,9 @@ check grep -Fq '* * * * * namingo-api /usr/bin/flock -n /var/lib/namingo-api/dat
 check grep -Fq '/bin/invoicing.php --purchases' "$root/deploy/namingo-reseller-invoicing.cron"
 check grep -Fq '/usr/bin/flock -n /var/lib/namingo-api/data/invoicing.lock' "$root/deploy/namingo-reseller-invoicing.cron"
 check grep -Fq '/bin/invoicing.php' "$root/deploy/namingo-reseller-invoicing.cron"
+check grep -Fq '20 * * * * namingo-api /usr/bin/php8.5' "$root/deploy/namingo-reseller-renewals.cron"
+check grep -Fq '/bin/renewals.php >> /var/log/namingo-renewals.log' "$root/deploy/namingo-reseller-renewals.cron"
+check grep -Fq '/etc/cron.d/namingo-reseller-renewals' "$root/deploy/install.sh"
 if [[ -n ${CADDY_BIN:-} ]]; then
   "$CADDY_BIN" fmt --overwrite "$work/Caddyfile"
   check "$CADDY_BIN" validate --config "$work/Caddyfile" --adapter caddyfile

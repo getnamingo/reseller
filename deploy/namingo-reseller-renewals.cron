@@ -1,0 +1,4 @@
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Discover registry expiries, send reminders and queue funded opt-in renewals.
+20 * * * * namingo-api /usr/bin/php8.5 /opt/namingo-reseller-api/bin/renewals.php >> /var/log/namingo-renewals.log 2>&1
