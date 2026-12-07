@@ -217,7 +217,39 @@ try {
     check(signedEvent('checkout.session.async_payment_succeeded', $event)->getStatusCode() === 204 && balance('12.3400')
         && (int) value("SELECT COUNT(*) FROM ledger_entries WHERE deposit_id = ? AND kind = 'deposit'", [$deposit]) === 1, 'Different success events credit exactly once');
 
+    $_ENV['DNS_NAMESERVERS'] = 'NS2.example.net., ns1.example.net';
+    check(!str_contains((string) request('/domains')->getBody(), 'name="nameserver_mode"'),
+        'Reseller registration keeps its existing form with DNS defaults configured');
     $_ENV['PLATFORM_MODE'] = 'registrar';
+    $registration = (string) request('/domains')->getBody();
+    check(str_contains($registration, 'name="nameserver_mode" value="registrar" checked')
+        && str_contains($registration, 'name="nameserver_mode" value="custom"')
+        && str_contains($registration, '<li>ns1.example.net</li>') && str_contains($registration, '<li>ns2.example.net</li>'),
+        'Registrar registration shows the normalized defaults and offers a custom option');
+
+    $dnsOrder = ['key' => Util::uuid(), 'action' => 'create', 'domains' => 'default-dns.com',
+        'nameserver_mode' => 'registrar', 'ns1' => 'ignored.example.net', 'ipv4_1' => 'invalid'];
+    check(request('/domains', $dnsOrder)->getHeaderLine('Location') === '/orders/' . $dnsOrder['key'], 'Configured defaults can be submitted for review');
+    $steps = Domains::order($pdo, $customer, $dnsOrder['key'])['data']['steps'];
+    $params = end($steps)['params'];
+    check($params['nss'] === ['ns1.example.net', 'ns2.example.net']
+        && $steps[1]['params']['ipaddress'] === '', 'The saved plan uses only server-configured nameservers and ignores custom glue');
+
+    $customDns = ['key' => Util::uuid(), 'action' => 'create', 'domains' => 'custom-dns.com',
+        'nameserver_mode' => 'custom', 'ns1' => 'custom.example.net', 'ipv4_1' => '192.0.2.10'];
+    check(request('/domains', $customDns)->getHeaderLine('Location') === '/orders/' . $customDns['key'], 'Custom nameservers can be submitted for review');
+    $steps = Domains::order($pdo, $customer, $customDns['key'])['data']['steps'];
+    check(end($steps)['params']['nss'] === ['custom.example.net'] && $steps[1]['params']['ipaddress'] === '192.0.2.10',
+        'The custom choice preserves manual nameservers and glue');
+
+    $_ENV['DNS_NAMESERVERS'] = '';
+    $registration = (string) request('/domains')->getBody();
+    check(!str_contains($registration, 'name="nameserver_mode"') && str_contains($registration, 'name="ns1"'),
+        'Without DNS defaults the original manual fields are rendered');
+    check(request('/domains', $dnsOrder)->getHeaderLine('Location') === '/orders/' . $dnsOrder['key']
+        && request('/domains', array_replace($dnsOrder, ['key' => Util::uuid()]))->getStatusCode() === 422,
+        'Existing orders keep their saved nameservers and a new request cannot use removed defaults');
+
     $walletOrder = order('wallet.com');
     check(request('/orders/' . $walletOrder, ['action' => 'wallet'])->getStatusCode() === 303, 'Customer can buy directly with existing wallet credit');
     finishOrder($walletOrder, 'succeeded');

@@ -58,6 +58,15 @@ final class DomainParams
         return array_values($out);
     }
 
+    public static function registrarNameservers(): array
+    {
+        try {
+            return array_map(static fn (string $name): string => Ownership::name($name, 'domain'), DnsZones::nameservers());
+        } catch (ApiException) {
+            return [];
+        }
+    }
+
     public static function text(array $input, string $key): string
     {
         $value = $input[$key] ?? '';
@@ -102,12 +111,17 @@ final class DomainParams
     }
 
     /** A plan is frozen and encrypted before its first job is submitted. */
-    public static function plan(string $profile, string $action, string $name, array $input): array
+    public static function plan(string $profile, string $action, string $name, array $input, array $registrarNameservers = []): array
     {
         $native = self::native($input);
         $steps = []; $params = $native; $command = '';
         if ($action === 'create' || $action === 'nameservers') {
-            $hosts = self::nameservers($input);
+            if ($registrarNameservers === []) {
+                $hosts = self::nameservers($input);
+            } else {
+                $hosts = array_map(static fn (string $server): array => ['hostName' => $server], $registrarNameservers);
+                unset($params['nss'], $params['ns1'], $params['ns2'], $params['ns3'], $params['ns4'], $params['ns5'], $params['nsid']);
+            }
             if ($profile === 'FRED') {
                 // FRED host.create creates an NSSET, rather than an individual host.
                 if ($action === 'nameservers') { throw new ApiException(422, 'unsupported_profile_command', 'The pinned FRED domainUpdateNS serializer does not change NSSET associations. Manage the NSSET through the native API.'); }
