@@ -12,13 +12,15 @@ if [[ ${1:-} == scenario ]]; then
   STAGE=$work/stage
   BACKUP=$work/backup
   UNIT_FILE=$work/unit
-  mkdir -p "$APP_DIR/bin" "$APP_DIR/deploy" "$APP_DIR/panel/public" "$STAGE/bin" "$STAGE/deploy" "$STAGE/panel/public" "$BACKUP"
+  mkdir -p "$APP_DIR/bin" "$APP_DIR/deploy" "$APP_DIR/panel/public" "$APP_DIR/panel/views" "$STAGE/bin" "$STAGE/deploy" "$STAGE/panel/public" "$BACKUP"
   printf 'APP_MASTER_KEY=original-secret\nDNS_PROVIDER=bunny' >"$APP_DIR/.env"
   if [[ $scenario == configured-mode ]]; then
-    printf '\n export PLATFORM_MODE = "registrar"\n' >>"$APP_DIR/.env"
+    printf '\n export PLATFORM_MODE = "registrar"\nPANEL_RESELLER_AUTO_ASSIGN=true\n' >>"$APP_DIR/.env"
   fi
-  printf 'PLATFORM_MODE=reseller\nDNS_PROVIDER=\n' >"$STAGE/.env.example"
+  printf 'PLATFORM_MODE=reseller\nPANEL_RESELLER_AUTO_ASSIGN=false\nDNS_PROVIDER=\n' >"$STAGE/.env.example"
   cp "$APP_DIR/.env" "$work/original-env"
+  printf 'custom terms\n' >"$APP_DIR/panel/views/terms.custom.twig"
+  printf 'custom privacy\n' >"$APP_DIR/panel/views/privacy.custom.twig"
   printf old >"$APP_DIR/old-code"
   printf 'old-unit\n' >"$UNIT_FILE"
   printf new >"$STAGE/new-code"
@@ -39,6 +41,7 @@ if [[ ${1:-} == scenario ]]; then
   rsync() {
     # Assert the production call protects local secrets/metadata and deletes old code.
     [[ $1 == -a && $2 == --delete && $3 == --exclude=/.env && $4 == --exclude=/.git ]]
+    [[ $5 == --exclude=/panel/views/terms.custom.twig && $6 == --exclude=/panel/views/privacy.custom.twig ]]
     printf 'copy\n' >>"$work/log"
     rm "$APP_DIR/old-code"
     cp -a "$STAGE/." "$APP_DIR/"
@@ -82,12 +85,14 @@ for scenario in success configured-mode migrate-failure ready-failure dump-failu
   check cmp "$dir/original-env" "$dir/saved-env"
   if [[ $scenario == success || $scenario == ready-failure ]]; then
     cp "$dir/original-env" "$dir/expected-env"
-    printf '\nPLATFORM_MODE=reseller\n' >>"$dir/expected-env"
+    printf '\nPLATFORM_MODE=reseller\n\n# Panel registration and recovery\nPANEL_RESELLER_AUTO_ASSIGN=false\n' >>"$dir/expected-env"
     check cmp "$dir/expected-env" "$dir/app/.env"
   else
     check cmp "$dir/original-env" "$dir/app/.env"
   fi
   check grep -q '^old-unit$' "$dir/backup/namingo-reseller-api.service"
+  check grep -Fxq 'custom terms' "$dir/app/panel/views/terms.custom.twig"
+  check grep -Fxq 'custom privacy' "$dir/app/panel/views/privacy.custom.twig"
   if [[ $scenario == dump-failure ]]; then
     check test -f "$dir/app/old-code"
     check test ! -e "$dir/app/new-code"

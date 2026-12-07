@@ -10,6 +10,7 @@ In this guide:
 
 - [Foundry reseller panel](#foundry-reseller-panel)
 - [Pricing in the control panel](#pricing-in-the-control-panel)
+- [Registration and password recovery](#registration-and-password-recovery)
 - [Reseller account and access](#reseller-account-and-access)
 - [Deposit and job administration](#deposit-and-job-administration)
 - [Managing registries, TLDs and permissions](#managing-registries-tlds-and-permissions)
@@ -56,8 +57,8 @@ Filtering `/v1/prices` by `command=domain.create_dnssec` returns shared registra
 The Wallet page also submits deposit requests through the API in the wallet currency.
 Keep the same request/payment reference when retrying; funds are credited only after
 administrator approval following independent verification of payment.
-There is no domain registration or public account-registration route. The panel offers
-scoped restoration, restore-report and transfer query/cancellation follow-ups for existing lifecycle work.
+The panel offers scoped restoration, restore-report and transfer query/cancellation
+follow-ups for existing lifecycle work.
 
 Role **0 is administrator**, role **1 is reseller**. Role 0 has explicit server-side
 checks on every administration request and action; roles are reread from MariaDB,
@@ -144,6 +145,42 @@ complete-table saves, validation/rollback and pricing fallback. `php8.5 tests/pr
 covers grouped edits/deletion, fixed metadata, version checks, currency isolation and
 registry-wide restore editing; `node tests/prices.js` checks editor prefilling and reset.
 `node tests/customer_prices.js` checks customer TLD filtering and CSV export.
+
+### Registration and password recovery
+
+Configure the existing `SMTP_*` settings and set `PANEL_MAIL_FROM` to enable account
+creation and password recovery in both platform modes. Emailed links use
+`PANEL_ORIGIN`. Apply the database migration before starting the upgraded panel.
+
+Registration begins with an email link valid for 24 hours. The recipient uses that
+link to choose a username and password and accept the terms and privacy policy.
+Completing registration creates an active role-1 account and an empty wallet in
+`PANEL_REGISTRATION_CURRENCY` (EUR by default). Registrar administration uses role 0.
+
+In registrar mode, new accounts receive grants for enabled TLDs marked **Allow
+public signup** whose enabled registry is also marked **Allow public signup**.
+Set each flag on **Registrar administration → Registries → Edit registry** and the
+registry’s **TLDs** page. Existing entries start with signup disabled. Reseller
+mode uses manual grants by default. Set `PANEL_RESELLER_AUTO_ASSIGN=true` to apply the same signup
+grants in reseller mode. Changes to these flags apply to future signups.
+
+Edit the live policy text by adding `panel/views/terms.custom.twig` and
+`panel/views/privacy.custom.twig`. Start by copying the matching default Twig files
+and adapt them to your operation. These are content fragments included in the shared
+layout. The standard upgrader preserves both files. Registration records the acceptance
+time and SHA-256 hashes of the two policy files.
+
+New accounts use their verified registration email for recovery. Existing users,
+including administrators, can verify a recovery address from **Account → Recovery
+email** using their current password. Recovery requires the username and verified
+recovery email. Reset links expire after 30 minutes, can be used once, and reset the
+account’s login lockout while revoking its active API tokens and panel sessions.
+
+`PANEL_AUTH_LIMIT_PER_HOUR` defaults to eight attempts per IP per flow. Email requests
+also have a three-per-hour limit per address and flow. The existing `auth:prune`
+command removes expired account links and old limit records. Run
+`php tests/panel_accounts.php` with the documented `TEST_MYSQL_*` settings to test
+registration and recovery.
 
 ### Reseller account and access
 

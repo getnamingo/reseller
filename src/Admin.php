@@ -47,14 +47,7 @@ final class Admin
             }
             return (int) $value;
         };
-        $password = static function () use ($input): string {
-            $value = $input['password'] ?? null;
-            if (!is_string($value) || strlen($value) < 14 || strlen($value) > 1024
-                || !is_string($input['password_confirm'] ?? null) || !hash_equals($value, $input['password_confirm'])) {
-                throw new ApiException(422, 'invalid_password', 'Passwords must match and contain 14–1024 bytes.');
-            }
-            return password_hash($value, PASSWORD_ARGON2ID);
-        };
+        $password = static fn (): string => Auth::hashPassword($input['password'] ?? null, $input['password_confirm'] ?? null);
         $target = null;
         $metadata = [];
         // Ledger methods own their transactions and preserve the CLI's reconciliation rules.
@@ -96,19 +89,13 @@ final class Admin
                             || preg_match('/^[A-Z]{3}$/D', $currency) !== 1) {
                             throw new ApiException(422, 'invalid_user', 'Use a 3–64 character username and a three-letter currency.');
                         }
-                        $target = Util::uuid();
-                        $pdo->prepare('INSERT INTO resellers (id, username, password_hash, currency) VALUES (?, ?, ?, ?)')
-                            ->execute([$target, $username, $password(), $currency]);
-                        $pdo->prepare('INSERT INTO wallets (reseller_id, currency) VALUES (?, ?)')->execute([$target, $currency]);
+                        $target = Auth::createAccount($pdo, $username, $password(), $currency);
                         break;
                     case 'user.password':
                         $target = $id('reseller_id');
-                        $stmt = $pdo->prepare('UPDATE resellers SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?');
-                        $stmt->execute([$password(), $target]);
-                        if ($stmt->rowCount() !== 1) {
+                        if (!Auth::replacePassword($pdo, $target, $password())) {
                             throw new ApiException(404, 'user_not_found', 'Reseller was not found.');
                         }
-                        $pdo->prepare('UPDATE auth_tokens SET revoked_at = UTC_TIMESTAMP(6) WHERE reseller_id = ? AND revoked_at IS NULL')->execute([$target]);
                         break;
                     case 'user.status':
                     case 'user.role':
@@ -150,6 +137,10 @@ final class Admin
                         $target = $id('registry_id');
                         $pdo->prepare('UPDATE registries SET enabled = ? WHERE id = ?')->execute([$flag(), $target]);
                         break;
+                    case 'registry.public':
+                        $target = $id('registry_id');
+                        $pdo->prepare('UPDATE registries SET signup_public = ? WHERE id = ?')->execute([$flag(), $target]);
+                        break;
                     case 'registry.access':
                         $target = $id('registry_id');
                         $pdo->prepare('INSERT INTO reseller_registries (reseller_id, registry_id, enabled) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE enabled = VALUES(enabled)')
@@ -160,6 +151,12 @@ final class Admin
                         $metadata['tld'] = Access::tld($get('tld'));
                         $pdo->prepare('INSERT INTO registry_tlds (registry_id, tld, enabled) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE enabled = VALUES(enabled)')
                             ->execute([$target, $metadata['tld'], $flag()]);
+                        break;
+                    case 'tld.public':
+                        $target = $id('registry_id');
+                        $metadata['tld'] = Access::tld($get('tld'));
+                        $pdo->prepare('UPDATE registry_tlds SET signup_public = ? WHERE registry_id = ? AND tld = ?')
+                            ->execute([$flag(), $target, $metadata['tld']]);
                         break;
                     case 'tld.access':
                         $target = $id('registry_id');

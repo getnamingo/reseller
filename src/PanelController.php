@@ -19,6 +19,7 @@ declare(strict_types=1);
 
 namespace Namingo\ResellerApi;
 
+use Closure;
 use PDO;
 use PDOException;
 use Psr\Http\Message\ResponseInterface;
@@ -31,6 +32,15 @@ final class PanelController
     private ?array $user = null;
     private string $requestPath = '/';
     private readonly array $labels;
+    private readonly PanelAccounts $accounts;
+    private const ACCOUNT_PAGES = [
+        '/register' => 'register',
+        '/verify-email' => 'verify-email',
+        '/forgot-password' => 'forgot-password',
+        '/reset-password' => 'reset-password',
+        '/account/recovery-email' => 'recovery-email',
+        '/confirm-recovery-email' => 'confirm-recovery-email',
+    ];
     private const SECTIONS = [
         'resellers' => ['user.create', 'user.update', 'user.password', 'user.status', 'user.role', 'tokens.revoke'],
         'registries' => ['registry.save', 'registry.status', 'registry.access', 'tld.save'],
@@ -41,9 +51,14 @@ final class PanelController
         'ownership' => ['object.assign'],
     ];
 
-    public function __construct(private readonly PDO $pdo, private readonly Twig $view, private readonly PanelApi $api)
-    {
+    public function __construct(
+        private readonly PDO $pdo,
+        private readonly Twig $view,
+        private readonly PanelApi $api,
+        ?Closure $sendAccountEmail = null,
+    ) {
         $this->labels = PanelLabels::messages();
+        $this->accounts = new PanelAccounts($pdo, $sendAccountEmail);
     }
 
     public function handle(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
@@ -54,6 +69,10 @@ final class PanelController
         $input = is_array($input) ? $input : [];
         $ip = (string) ($request->getServerParams()['REMOTE_ADDR'] ?? 'unknown');
         $this->user = null;
+        $accountPage = self::ACCOUNT_PAGES[$path] ?? null;
+        if ($accountPage !== null) {
+            $response = $response->withHeader('Cache-Control', 'no-store')->withHeader('Referrer-Policy', 'no-referrer');
+        }
         try {
             if (!in_array($method, ['GET', 'POST'], true)) {
                 throw new ApiException(405, 'method_not_allowed', 'Use GET or POST.');
@@ -65,6 +84,25 @@ final class PanelController
                 PanelSession::csrf($input['csrf'] ?? null, $request->getHeaderLine('Origin'));
             }
             $this->user = PanelSession::user($this->pdo);
+            if (in_array($path, ['/terms', '/privacy'], true)) {
+                if ($method !== 'GET') {
+                    throw new ApiException(405, 'method_not_allowed', 'This page is read-only.');
+                }
+                $policy = ltrim($path, '/');
+                return $this->render($response->withHeader('Cache-Control', 'no-cache'), 'legal.twig', [
+                    'title' => $policy === 'terms' ? 'Terms of service' : 'Privacy policy',
+                    'document' => $this->policyTemplate($policy),
+                ]);
+            }
+            if ($accountPage !== null) {
+                if ($accountPage === 'recovery-email' && $this->user === null) {
+                    return $this->redirect($response, '/login');
+                }
+                if (in_array($accountPage, ['register', 'forgot-password'], true) && $this->user !== null) {
+                    return $this->redirect($response, '/');
+                }
+                return $this->accountAccess($request, $response, $accountPage, $input, $ip);
+            }
             if ($path === '/login') {
                 if ($this->user !== null) {
                     return $this->redirect($response, '/');
@@ -136,13 +174,13 @@ final class PanelController
                     return $this->redirect($response, '/admin/registries');
                 }
                 if (preg_match('#^/admin/registries/([a-f0-9-]{36})(?:/(tlds|permissions))?$#D', $path, $match)) {
-                    $registry = PanelData::rows($this->pdo, 'SELECT id, name, profile, enabled FROM registries WHERE id = ?', [$match[1]])[0] ?? null;
+                    $registry = PanelData::rows($this->pdo, 'SELECT id, name, profile, enabled, signup_public FROM registries WHERE id = ?', [$match[1]])[0] ?? null;
                     if ($registry === null) { throw new ApiException(404, 'registry_not_found', 'Registry was not found.'); }
                     $view = $match[2] ?? 'edit';
                     if ($method === 'POST') {
                         $allowed = match ($view) {
-                            'edit' => ['registry.save', 'registry.status', 'registry.access'],
-                            'tlds' => ['tld.save', 'tld.delete'],
+                            'edit' => ['registry.save', 'registry.status', 'registry.public', 'registry.access'],
+                            'tlds' => ['tld.save', 'tld.delete', 'tld.public'],
                             'permissions' => ['tld.access', 'tld.unassign'],
                         };
                         $action = $input['action'] ?? '';
@@ -281,6 +319,83 @@ final class PanelController
         }
     }
 
+
+    private function accountAccess(ServerRequestInterface $request, ResponseInterface $response, string $page, array $input, string $ip): ResponseInterface
+    {
+        if (!PanelAccounts::emailAvailable()) {
+            throw new ApiException(404, 'not_found', 'Page was not found.');
+        }
+        $title = match ($page) {
+            'register', 'verify-email' => 'Create a ' . strtolower($this->labels['account_role']) . ' account',
+            'forgot-password' => 'Forgot password',
+            'reset-password' => 'Reset password',
+            'recovery-email' => 'Recovery email',
+            'confirm-recovery-email' => 'Confirm recovery email',
+        };
+        $post = $request->getMethod() === 'POST';
+        $asksForToken = in_array($page, ['verify-email', 'reset-password', 'confirm-recovery-email'], true);
+        $token = $post ? ($input['token'] ?? null) : ($request->getQueryParams()['token'] ?? null);
+        $data = ['title' => $title, 'page' => $page, 'path' => $this->requestPath];
+        if ($asksForToken) {
+            $data['verified_address'] = $this->accounts->inspectLink($page, $token);
+            $data['token'] = $token;
+        }
+        if ($page === 'recovery-email') {
+            $data['current_email'] = $this->accounts->recoveryEmail($this->user['id']);
+        }
+        $hashes = [];
+        if ($page === 'verify-email') {
+            $loader = $this->view->getEnvironment()->getLoader();
+            foreach (['terms', 'privacy'] as $policy) {
+                $hashes[] = hash('sha256', $loader->getSourceContext($this->policyTemplate($policy))->getCode(), true);
+            }
+            $data['policy_revision'] = bin2hex(implode('', $hashes));
+        }
+        if (!$post) {
+            return $this->render($response, 'account_access.twig', $data);
+        }
+        try {
+            if ($asksForToken) {
+                $id = $this->accounts->complete($page, $token, $input, $ip, $hashes);
+                if ($page === 'reset-password' && $this->user !== null && $this->user['id'] === $id) {
+                    PanelSession::clear();
+                }
+            } else {
+                match ($page) {
+                    'register' => $this->accounts->requestRegistration($input, $ip),
+                    'forgot-password' => $this->accounts->requestReset($input, $ip),
+                    'recovery-email' => $this->accounts->requestRecoveryEmail($this->user['id'], $input, $ip),
+                };
+            }
+        } catch (ApiException $e) {
+            if ($e->errorCode === 'invalid_account_link') {
+                throw $e;
+            }
+            return $this->render($response->withStatus($e->httpStatus), 'account_access.twig', $data + [
+                'error' => $e->getMessage(),
+                'email' => is_string($input['email'] ?? null) ? $input['email'] : '',
+                'username' => is_string($input['username'] ?? null) ? $input['username'] : '',
+            ]);
+        }
+        $_SESSION['flash'] = match ($page) {
+            'register', 'recovery-email' => 'Check your email for a confirmation link.',
+            'forgot-password' => 'If the details match an account with a verified recovery email, we’ve sent a reset link.',
+            'verify-email' => 'Your account is ready. Sign in to continue.',
+            'reset-password' => 'Your password has been changed. Sign in with your new password.',
+            'confirm-recovery-email' => 'Your recovery email is verified.',
+        };
+        return $this->redirect($response, match ($page) {
+            'register', 'forgot-password', 'recovery-email' => $this->requestPath,
+            'confirm-recovery-email' => $this->user === null ? '/login' : '/account/recovery-email',
+            'reset-password', 'verify-email' => '/login',
+        });
+    }
+
+    private function policyTemplate(string $policy): string
+    {
+        $custom = $policy . '.custom.twig';
+        return $this->view->getEnvironment()->getLoader()->exists($custom) ? $custom : $policy . '.twig';
+    }
 
     private function dns(ServerRequestInterface $request, ResponseInterface $response, ?string $registry,
         ?string $name, array $input, string $ip): ResponseInterface
@@ -660,7 +775,7 @@ final class PanelController
         $id = $registry['id'];
         $sql = match ($view) {
             'edit' => 'SELECT rr.reseller_id, u.username, rr.enabled FROM reseller_registries rr JOIN resellers u ON u.id = rr.reseller_id WHERE rr.registry_id = ? ORDER BY u.username',
-            'tlds' => 'SELECT tld, enabled FROM registry_tlds WHERE registry_id = ? ORDER BY tld',
+            'tlds' => 'SELECT tld, enabled, signup_public FROM registry_tlds WHERE registry_id = ? ORDER BY tld',
             'permissions' => 'SELECT rt.reseller_id, u.username, rt.tld, rt.enabled FROM reseller_tlds rt JOIN resellers u ON u.id = rt.reseller_id WHERE rt.registry_id = ? ORDER BY u.username, rt.tld',
         };
         $data = ['title' => match ($view) { 'edit' => 'Manage registry: ', 'tlds' => 'TLDs: ', 'permissions' => 'TLD permissions: ' } . $registry['name'],
@@ -735,7 +850,7 @@ final class PanelController
         }
         $flash = $_SESSION['flash'] ?? null;
         unset($_SESSION['flash']);
-        return $this->view->render($response, $template, $data + ['user' => $this->user, 'csrf' => $_SESSION['csrf'] ?? '', 'flash' => $flash, 'request_path' => $this->requestPath, 'labels' => $this->labels]);
+        return $this->view->render($response, $template, $data + ['user' => $this->user, 'csrf' => $_SESSION['csrf'] ?? '', 'flash' => $flash, 'request_path' => $this->requestPath, 'labels' => $this->labels, 'account_email_enabled' => PanelAccounts::emailAvailable()]);
     }
 
     private function redirect(ResponseInterface $response, string $path): ResponseInterface

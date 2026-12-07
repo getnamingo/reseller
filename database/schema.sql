@@ -379,3 +379,35 @@ CREATE TABLE IF NOT EXISTS records (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('011_dns_hosting');
+
+ALTER TABLE registries ADD COLUMN IF NOT EXISTS signup_public TINYINT(1) NOT NULL DEFAULT 0;
+ALTER TABLE registry_tlds ADD COLUMN IF NOT EXISTS signup_public TINYINT(1) NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS panel_account_security (
+    reseller_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    recovery_email VARCHAR(254) NOT NULL,
+    terms_sha256 BINARY(32) NULL,
+    privacy_sha256 BINARY(32) NULL,
+    accepted_at DATETIME(6) NULL,
+    CONSTRAINT fk_panel_security_account FOREIGN KEY (reseller_id) REFERENCES resellers(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS panel_account_links (
+    token_hash BINARY(32) PRIMARY KEY,
+    purpose ENUM('verify-email', 'reset-password', 'confirm-recovery-email') NOT NULL,
+    reseller_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    email VARCHAR(254) NOT NULL,
+    account_guard BINARY(32) NULL,
+    expires_at DATETIME(6) NOT NULL,
+    INDEX idx_panel_link_expiry (expires_at),
+    CONSTRAINT fk_panel_link_account FOREIGN KEY (reseller_id) REFERENCES resellers(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS panel_auth_limits (
+    bucket_hash BINARY(32) PRIMARY KEY,
+    window_started DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    attempts INT UNSIGNED NOT NULL DEFAULT 1,
+    INDEX idx_panel_auth_window (window_started)
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('012_panel_accounts');

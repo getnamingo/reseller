@@ -11,4 +11,10 @@
     <button class="btn btn-primary w-100">Sign in</button>
   </form>
 </div></div>
+{% if account_email_enabled %}
+<div class="d-flex justify-content-between gap-2 mt-3">
+  <a href="/register">Create a {{ labels.account_role|lower }} account</a>
+  <a href="/forgot-password">Forgot password?</a>
+</div>
+{% endif %}
 {% endblock %}

@@ -56,24 +56,24 @@ cleanup() {
   exit "$status"
 }
 
-add_dns_env_defaults() {
+add_env_defaults() {
   local additions
-  additions=$(awk '
-    FILENAME == ARGV[1] && /^[[:space:]]*(export[[:space:]]+)?DNS_[A-Z0-9_]+[[:space:]]*=/ {
+  additions=$(awk -v pattern="$3" '
+    FILENAME == ARGV[1] && /^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]+[[:space:]]*=/ {
       key = $0
       sub(/=.*/, "", key)
       sub(/^[[:space:]]*(export[[:space:]]+)?/, "", key)
       sub(/[[:space:]]+$/, "", key)
       existing[key] = 1
     }
-    FILENAME == ARGV[2] && /^DNS_[A-Z0-9_]+=/ {
+    FILENAME == ARGV[2] && /^[A-Z0-9_]+=/ {
       key = $0
       sub(/=.*/, "", key)
-      if (!(key in existing)) print
+      if (key ~ pattern && !(key in existing)) print
     }
   ' "$1" "$2")
   if [[ -n $additions ]]; then
-    printf '\n# Managed DNS hosting\n%s\n' "$additions" >> "$1"
+    printf '\n# %s\n%s\n' "$4" "$additions" >> "$1"
   fi
 }
 
@@ -90,8 +90,9 @@ apply_upgrade() {
     --single-transaction --routines --events --triggers --databases namingo_api | gzip >"$BACKUP/database.sql.gz"
   printf 'Backup complete: %s\n' "$BACKUP"
 
-  # .env and any installed Git metadata belong to the existing installation.
-  rsync -a --delete --exclude='/.env' --exclude='/.git' "$STAGE/" "$APP_DIR/"
+  # Preserve the installed configuration, Git metadata and policy overrides.
+  rsync -a --delete --exclude='/.env' --exclude='/.git' \
+    --exclude='/panel/views/terms.custom.twig' --exclude='/panel/views/privacy.custom.twig' "$STAGE/" "$APP_DIR/"
   chown -R root:namingo-api "$APP_DIR"
   find "$APP_DIR" -type d -exec chmod 0750 {} +
   find "$APP_DIR" -type f -exec chmod 0640 {} +
@@ -107,7 +108,9 @@ apply_upgrade() {
   if ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?PLATFORM_MODE[[:space:]]*=' "$APP_DIR/.env"; then
     printf '\nPLATFORM_MODE=reseller\n' >> "$APP_DIR/.env"
   fi
-  add_dns_env_defaults "$APP_DIR/.env" "$APP_DIR/.env.example"
+  add_env_defaults "$APP_DIR/.env" "$APP_DIR/.env.example" \
+    '^PANEL_(MAIL_FROM|REGISTRATION_CURRENCY|AUTH_LIMIT_PER_HOUR|RESELLER_AUTO_ASSIGN)$' 'Panel registration and recovery'
+  add_env_defaults "$APP_DIR/.env" "$APP_DIR/.env.example" '^DNS_[A-Z0-9_]+$' 'Managed DNS hosting'
   revoke_migration
   install -m 0644 "$APP_DIR/deploy/namingo-reseller-api.service" "$UNIT_FILE"
   systemctl daemon-reload
