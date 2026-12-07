@@ -27,10 +27,17 @@ sudo bash -c 'bash <(wget -qO- https://raw.githubusercontent.com/getnamingo/rese
 
 Wget must be installed to fetch the entry script. The entry script installs Git/CA certificates if needed, clones current `main` into a private temporary directory, runs the cloned installer, and deletes the clone on success or failure. The `sudo bash -c` form creates process substitution inside the privileged shell, so its file descriptor is available to Bash. A local `bash deploy/install.sh` invocation uses the same fresh-clone workflow.
 
-The installer asks for both hostnames, the first administrator username and wallet
-currency, then asks you to confirm the installation summary. Its password prompt is
-hidden; the password is shared by the API and panel and is never passed on the command
-line. Use an interactive terminal rather than piping the installer into a shell.
+The installer asks for the platform mode, both hostnames, the first administrator
+username and wallet currency, then asks you to confirm the installation summary.
+The installer hides the password as you type. The API and panel share that password,
+and the installer keeps it off the command line. Run the installer in an interactive
+terminal.
+
+Set `PLATFORM_MODE=registrar` in `.env` for direct customer branding or
+`PLATFORM_MODE=reseller` for reseller branding. The same setting applies to manual
+installations. The panel defaults to reseller branding if the setting is missing,
+blank or invalid. The upgrader adds `PLATFORM_MODE=reseller` when the setting is
+absent and preserves any existing assignment.
 
 It installs PHP 8.5/Swoole/FPM from [Surý's current repository](https://deb.sury.org/)
 (`https://packages.sury.org/php/`, using `resolute` or `trixie`, not the old Ubuntu PPA),

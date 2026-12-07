@@ -79,6 +79,6 @@ final class InvoiceDocument
     public static function emailHtml(array $invoice): string
     {
         $view=new \Twig\Environment(new \Twig\Loader\FilesystemLoader(dirname(__DIR__).'/panel/views'),['autoescape'=>'html','cache'=>false]);
-        return $view->render('invoice_email.twig',['invoice'=>$invoice]);
+        return $view->render('invoice_email.twig',['invoice' => $invoice, 'labels' => PanelLabels::messages()]);
     }
 }

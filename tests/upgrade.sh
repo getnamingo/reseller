@@ -13,7 +13,12 @@ if [[ ${1:-} == scenario ]]; then
   BACKUP=$work/backup
   UNIT_FILE=$work/unit
   mkdir -p "$APP_DIR/bin" "$APP_DIR/deploy" "$APP_DIR/panel/public" "$STAGE/bin" "$STAGE/deploy" "$STAGE/panel/public" "$BACKUP"
-  printf 'original-secret\n' >"$APP_DIR/.env"
+  printf 'APP_MASTER_KEY=original-secret\nDNS_PROVIDER=bunny' >"$APP_DIR/.env"
+  if [[ $scenario == configured-mode ]]; then
+    printf '\n export PLATFORM_MODE = "registrar"\n' >>"$APP_DIR/.env"
+  fi
+  printf 'PLATFORM_MODE=reseller\nDNS_PROVIDER=\n' >"$STAGE/.env.example"
+  cp "$APP_DIR/.env" "$work/original-env"
   printf old >"$APP_DIR/old-code"
   printf 'old-unit\n' >"$UNIT_FILE"
   printf new >"$STAGE/new-code"
@@ -56,14 +61,14 @@ checks=0
 check() { "$@" || { printf 'FAIL: %s\n' "$*" >&2; exit 1; }; checks=$((checks + 1)); }
 check bash -n "$root/deploy/upgrade.sh"
 check bash "$root/deploy/upgrade.sh" --help
-for scenario in success migrate-failure ready-failure dump-failure; do
+for scenario in success configured-mode migrate-failure ready-failure dump-failure; do
   dir=$work/$scenario
   mkdir "$dir"
   set +e
   bash "$0" scenario "$scenario" "$dir" >"$dir/output" 2>&1
   status=$?
   set -e
-  if [[ $scenario == success ]]; then
+  if [[ $scenario == success || $scenario == configured-mode ]]; then
     check test "$status" = 0
     check grep -q '^ready$' "$dir/log"
     check grep -q '^new-unit$' "$dir/unit"
@@ -72,10 +77,16 @@ for scenario in success migrate-failure ready-failure dump-failure; do
     check grep -q 'API and PHP-FPM left stopped' "$dir/output"
     check test "$(tail -n 1 "$dir/log")" = 'service stop namingo-reseller-api php8.5-fpm'
   fi
-  check test "$(cat "$dir/app/.env")" = original-secret
   check test ! -e "$dir/stage"
   tar -xOf "$dir/backup/application.tar.gz" ./.env >"$dir/saved-env"
-  check cmp "$dir/saved-env" "$dir/app/.env"
+  check cmp "$dir/original-env" "$dir/saved-env"
+  if [[ $scenario == success || $scenario == ready-failure ]]; then
+    cp "$dir/original-env" "$dir/expected-env"
+    printf '\nPLATFORM_MODE=reseller\n' >>"$dir/expected-env"
+    check cmp "$dir/expected-env" "$dir/app/.env"
+  else
+    check cmp "$dir/original-env" "$dir/app/.env"
+  fi
   check grep -q '^old-unit$' "$dir/backup/namingo-reseller-api.service"
   if [[ $scenario == dump-failure ]]; then
     check test -f "$dir/app/old-code"

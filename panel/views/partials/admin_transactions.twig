@@ -5,7 +5,7 @@
 {% for row in rows %}<tr>{% for key, label in columns %}<td{% if key in ['id', 'admin_job_id'] %} class="uuid"{% endif %}>{% if key == 'admin_job_id' %}<a href="/admin/jobs/{{ row.admin_job_id }}">{{ row.admin_job_id }}</a>{% elseif key == 'status' %}<span class="badge {{ row.status in ['approved', 'succeeded'] ? 'bg-green-lt' : (row.status == 'rejected' ? 'bg-red-lt' : 'bg-yellow-lt') }}">{{ row.status }}</span>{% else %}{{ attribute(row, key) ?? '—' }}{% endif %}</td>{% endfor %}<td><div class="btn-list flex-nowrap">
 {% if section == 'deposits' and row.status == 'pending' %}
 {% set summary = row.username ~ ' · ' ~ row.amount ~ ' ' ~ row.currency ~ ' · ' ~ row.client_reference ~ ' · ' ~ row.id %}
-{{ _self.button('Approve', 'deposit.approve', row.id, summary, 'I independently verified that these funds were received. Approval credits the reseller wallet.', '', 'btn-outline-success') }}
+{{ _self.button('Approve', 'deposit.approve', row.id, summary, 'I independently verified that these funds were received. Approval credits the account wallet.', '', 'btn-outline-success') }}
 {{ _self.button('Reject', 'deposit.reject', row.id, summary, 'I independently verified the reason for rejecting this deposit. No funds will be credited.', '', 'btn-outline-danger') }}
 {% elseif section == 'jobs' and row.status in ['pending', 'unknown'] %}
 {% set summary = row.username ~ ' · ' ~ row.registry ~ ' · ' ~ row.command ~ ' · ' ~ row.price ~ ' ' ~ row.currency ~ ' · ' ~ row.admin_job_id %}

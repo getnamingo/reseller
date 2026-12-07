@@ -55,6 +55,7 @@ render_env() {
   sed -e "s|^APP_MASTER_KEY=.*|APP_MASTER_KEY=$1|" \
       -e "s|^DB_PASSWORD=.*|DB_PASSWORD=$2|" \
       -e 's|^API_TRUSTED_PROXIES=.*|API_TRUSTED_PROXIES=127.0.0.1|' \
+      -e "s|^PLATFORM_MODE=.*|PLATFORM_MODE=${4:-reseller}|" \
       -e "s|^PANEL_ORIGIN=.*|PANEL_ORIGIN=https://$3|" "$SOURCE_ROOT/.env.example"
 }
 
@@ -161,7 +162,16 @@ main() {
   if [[ $license_accepted == 0 ]]; then
     confirm_license
   fi
-  local panel_host api_host admin_name currency answer
+  local panel_host api_host admin_name currency platform_mode answer
+  while true; do
+    printf 'Platform mode (reseller or registrar) [reseller]: ' >&3
+    IFS= read -r platform_mode <&3 || fail 'Could not read platform mode.'
+    platform_mode=${platform_mode:-reseller}
+    case $platform_mode in
+      reseller|registrar) break ;;
+    esac
+    printf 'Enter reseller or registrar.\n' >&3
+  done
   panel_host=$(ask_hostname 'Panel hostname' '' "$dev")
   while true; do
     api_host=$(ask_hostname 'API hostname' "api.${panel_host#panel.}" "$dev")
@@ -180,8 +190,8 @@ main() {
   else
     tls_summary='Both DNS A/AAAA records must point here, and inbound TCP 80/443 must be reachable. Caddy will obtain public HTTPS certificates.'
   fi
-  printf '\nInstall on %s %s:\n  Panel: https://%s\n  API:   https://%s\n  Code:  %s\n  Database: namingo_api (local MariaDB)\n  Administrator: %s (%s)\n\n%s\nExisting Caddy sites are preserved.\nProceed with these hostnames and install packages/services? [y/N]: ' \
-    "$ID" "$VERSION_ID" "$panel_host" "$api_host" "$APP_DIR" "$admin_name" "$currency" "$tls_summary" >&3
+  printf '\nInstall on %s %s:\n  Panel: https://%s\n  API:   https://%s\n  Platform mode: %s\n  Code:  %s\n  Database: namingo_api (local MariaDB)\n  Administrator: %s (%s)\n\n%s\nExisting Caddy sites are preserved.\nProceed with these hostnames and install packages/services? [y/N]: ' \
+    "$ID" "$VERSION_ID" "$panel_host" "$api_host" "$platform_mode" "$APP_DIR" "$admin_name" "$currency" "$tls_summary" >&3
   IFS= read -r answer <&3
   [[ $answer == [yY] || $answer == [yY][eE][sS] ]] || fail 'Installation cancelled; no changes made.'
 
@@ -227,7 +237,7 @@ main() {
   local master_key db_password admin_uuid
   master_key=$(php8.5 "$APP_DIR/bin/manage.php" key:generate)
   db_password=$(openssl rand -hex 32)
-  render_env "$master_key" "$db_password" "$panel_host" >"$APP_DIR/.env"
+  render_env "$master_key" "$db_password" "$panel_host" "$platform_mode" >"$APP_DIR/.env"
   db_root <<SQL
 CREATE DATABASE namingo_api CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER 'namingo_api'@'127.0.0.1' IDENTIFIED BY '$db_password';
@@ -298,8 +308,8 @@ SQL
   curl -fsS --retry 30 --retry-delay 2 --retry-all-errors --max-time 10 \
     "${ca_args[@]}" --noproxy "$panel_host" --resolve "$panel_host:443:127.0.0.1" "https://$panel_host/login" -o /dev/null \
     || fail 'Panel HTTPS is not ready. Check journalctl -u caddy -u php8.5-fpm; services and credentials were retained.'
-  printf '\nNamingo Reseller is running.\n  Panel: https://%s/login\n  API: https://%s\n  Administrator: %s\n  Administrator UUID: %s\n\nBack up %s/.env and MariaDB separately.\nAdd registry credentials, TLD permissions and prices in the panel before provisioning.\nConfigure issuer/SMTP and company VAT profiles, then enable monthly invoicing in .env.\n' \
-    "$panel_host" "$api_host" "$admin_name" "$admin_uuid" "$APP_DIR"
+  printf '\nNamingo is running in %s mode.\n  Panel: https://%s/login\n  API: https://%s\n  Administrator: %s\n  Administrator UUID: %s\n\nBack up %s/.env and MariaDB separately.\nAdd registry credentials, TLD permissions and prices in the panel before provisioning.\nConfigure issuer/SMTP and company VAT profiles, then enable monthly invoicing in .env.\n' \
+    "$platform_mode" "$panel_host" "$api_host" "$admin_name" "$admin_uuid" "$APP_DIR"
   if [[ $dev == 1 ]]; then
     printf '\nPrivate lab HTTPS: trust this public CA certificate on each lab client:\n  %s\n' "$CADDY_LOCAL_CA"
   fi

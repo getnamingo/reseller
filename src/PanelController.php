@@ -30,6 +30,7 @@ final class PanelController
 {
     private ?array $user = null;
     private string $requestPath = '/';
+    private readonly array $labels;
     private const SECTIONS = [
         'resellers' => ['user.create', 'user.update', 'user.password', 'user.status', 'user.role', 'tokens.revoke'],
         'registries' => ['registry.save', 'registry.status', 'registry.access', 'tld.save'],
@@ -42,6 +43,7 @@ final class PanelController
 
     public function __construct(private readonly PDO $pdo, private readonly Twig $view, private readonly PanelApi $api)
     {
+        $this->labels = PanelLabels::messages();
     }
 
     public function handle(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
@@ -161,18 +163,18 @@ final class PanelController
                 }
                 if (preg_match('#^/admin/resellers/([a-f0-9-]{36})$#D', $path, $match)) {
                     $accounts = PanelData::rows($this->pdo, 'SELECT id, username, display_name, company, email, phone, address, country_code, company_number, vat_number, billing_email, billing_city, billing_postcode, invoice_tax_mode, invoice_vat_rate, invoice_tax_note, currency, status, role FROM resellers WHERE id = ?', [$match[1]]);
-                    if ($accounts === []) { throw new ApiException(404, 'user_not_found', 'Reseller was not found.'); }
+                    if ($accounts === []) { throw new ApiException(404, 'user_not_found', 'Account was not found.'); }
                     if ($method === 'POST') {
                         $action = $input['action'] ?? 'user.update';
                         if (!in_array($action, ['user.update', 'user.status', 'user.role', 'user.password', 'tokens.revoke'], true)) {
-                            throw new ApiException(422, 'invalid_action', 'Choose an action offered on this reseller page.');
+                            throw new ApiException(422, 'invalid_action', 'Choose an action offered on this account page.');
                         }
                         // The URL selects the account; submitted UUIDs cannot retarget an action.
                         Admin::perform($this->pdo, $this->user['id'], $action, array_replace($input, ['reseller_id' => $match[1]]), $ip);
                         $_SESSION['flash'] = 'Account saved. Username, password or status changes may revoke its API tokens and panel sessions.';
                         return $this->redirect($response, $path);
                     }
-                    return $this->render($response, 'account_edit.twig', ['title' => 'Manage reseller: ' . $accounts[0]['username'], 'section' => 'resellers', 'account' => $accounts[0]]);
+                    return $this->render($response, 'account_edit.twig', ['title' => $this->labels['manage_account'] . ': ' . $accounts[0]['username'], 'section' => 'resellers', 'account' => $accounts[0]]);
                 }
                 if ($method === 'GET' && preg_match('#^/admin/jobs/([a-f0-9-]{36})$#D', $path, $match)) {
                     $job = Ledger::fetchJob($this->pdo, $match[1]);
@@ -602,7 +604,7 @@ final class PanelController
                     'query' => http_build_query($filters), 'commands' => array_column(CommandCatalog::all(), 'command'),
                     'statuses' => ['queued', 'processing', 'succeeded', 'rejected', 'unknown', 'pending']]);
             case '/account':
-                return $this->render($response, 'account.twig', $data + ['title' => 'Account',
+                return $this->render($response, 'account.twig', $data + ['title' => $this->labels['account'],
                     'account' => PanelData::rows($this->pdo, 'SELECT id, username, display_name, company, email, phone, address, country_code, company_number, vat_number, billing_email, billing_city, billing_postcode, invoice_tax_mode, invoice_vat_rate, invoice_tax_note, role, status, currency, created_at FROM resellers WHERE id = ?', [$id])[0] ?? [],
                     'access' => PanelData::access($this->pdo, $id),
                     'access_columns' => ['registry' => 'Registry', 'registry_id' => 'UUID', 'profile' => 'Profile', 'registry_enabled' => 'Registry enabled', 'access_enabled' => 'Access enabled',
@@ -620,7 +622,7 @@ final class PanelController
                 }
                 foreach ($groups as &$group) { if (isset($group['terms'])) { ksort($group['terms']); } }
                 unset($group);
-                return $this->render($response, 'prices.twig', $data + ['title' => 'Your prices', 'price_groups' => $groups]);
+                return $this->render($response, 'prices.twig', $data + ['title' => $this->labels['prices'], 'price_groups' => $groups]);
             case '/wallet':
                 $data += ['title' => 'Wallet and ledger', 'rows' => PanelData::rows($this->pdo,
                     "SELECT kind, available_delta, held_delta, available_after, held_after, currency, description, created_at FROM ledger_entries WHERE reseller_id = ? ORDER BY created_at DESC, id DESC LIMIT 51 OFFSET {$offset}", [$id]),
@@ -681,17 +683,22 @@ final class PanelController
         $offset = ($page - 1) * 50;
         [$sql, $columns] = match ($section) {
             'resellers' => ['SELECT r.id AS account_id, r.username, r.display_name, r.company, r.email, r.role, r.status, r.currency, w.available_balance, w.held_balance FROM resellers r JOIN wallets w ON w.reseller_id = r.id ORDER BY r.username',
-                ['account_id' => 'Reseller', 'display_name' => 'Name', 'company' => 'Company', 'email' => 'Email', 'role' => 'Role', 'status' => 'Status', 'currency' => 'Currency', 'available_balance' => 'Available', 'held_balance' => 'Held']],
+                ['account_id' => $this->labels['account_role'], 'display_name' => 'Name', 'company' => 'Company', 'email' => 'Email', 'role' => 'Role', 'status' => 'Status', 'currency' => 'Currency', 'available_balance' => 'Available', 'held_balance' => 'Held']],
             'registries' => ['SELECT id, name, profile, enabled FROM registries ORDER BY name', ['id' => 'UUID', 'name' => 'Registry', 'profile' => 'Profile', 'enabled' => 'Enabled']],
             'prices' => ['', []],
             'deposits' => ['SELECT d.id, r.username, d.amount, d.currency, d.status, d.client_reference, d.created_at, d.decided_at FROM deposit_requests d JOIN resellers r ON r.id = d.reseller_id ORDER BY d.created_at DESC, d.id DESC',
-                ['id' => 'UUID', 'username' => 'Reseller', 'amount' => 'Amount', 'currency' => 'Currency', 'status' => 'Status', 'client_reference' => 'Reference', 'created_at' => 'Date', 'decided_at' => 'Decided']],
+                ['id' => 'UUID', 'username' => $this->labels['account_role'], 'amount' => 'Amount', 'currency' => 'Currency', 'status' => 'Status', 'client_reference' => 'Reference', 'created_at' => 'Date', 'decided_at' => 'Decided']],
             'jobs' => ["SELECT CASE WHEN " . Transfers::DISCOVERY_SQL . " THEN 'Automatic transfer check' ELSE 'Customer request' END AS source, j.id AS admin_job_id, r.username, g.name AS registry, j.command, j.status, j.price, j.currency, j.created_at FROM epp_jobs j JOIN resellers r ON r.id = j.reseller_id JOIN registries g ON g.id = j.registry_id ORDER BY j.created_at DESC, j.id DESC",
-                ['admin_job_id' => 'UUID / details', 'source' => 'Source', 'username' => 'Reseller', 'registry' => 'Registry', 'command' => 'Command', 'status' => 'Status', 'price' => 'Price', 'currency' => 'Currency', 'created_at' => 'Date']],
+                ['admin_job_id' => 'UUID / details', 'source' => 'Source', 'username' => $this->labels['account_role'], 'registry' => 'Registry', 'command' => 'Command', 'status' => 'Status', 'price' => 'Price', 'currency' => 'Currency', 'created_at' => 'Date']],
             'ownership' => ['SELECT registry_id, reseller_id, object_type, object_name, active, domain_state, job_id FROM object_ownership ORDER BY registry_id, object_type, object_name',
-                ['registry_id' => 'Registry UUID', 'reseller_id' => 'Reseller UUID', 'object_type' => 'Type', 'object_name' => 'Object', 'active' => 'Ownership confirmed', 'domain_state' => 'Domain state', 'job_id' => 'Pending job']],
+                ['registry_id' => 'Registry UUID', 'reseller_id' => $this->labels['account_uuid'], 'object_type' => 'Type', 'object_name' => 'Object', 'active' => 'Ownership confirmed', 'domain_state' => 'Domain state', 'job_id' => 'Pending job']],
         };
-        $data = ['title' => 'Manage ' . $section, 'section' => $section, 'page' => $page, 'path' => '/admin/' . $section,
+        $title = match ($section) {
+            'resellers' => $this->labels['accounts'],
+            'prices' => $this->labels['prices'],
+            default => 'Manage ' . $section,
+        };
+        $data = ['title' => $title, 'section' => $section, 'page' => $page, 'path' => '/admin/' . $section,
             'rows' => $section === 'prices' ? PanelData::adminPriceGroups($this->pdo, 51, $offset) : PanelData::rows($this->pdo, $sql . " LIMIT 51 OFFSET {$offset}"), 'columns' => $columns, 'paginate' => true,
             'resellers' => PanelData::rows($this->pdo, 'SELECT id, username FROM resellers ORDER BY username LIMIT 500'),
             'registries' => PanelData::rows($this->pdo, 'SELECT id, name FROM registries ORDER BY name LIMIT 500'),
@@ -728,7 +735,7 @@ final class PanelController
         }
         $flash = $_SESSION['flash'] ?? null;
         unset($_SESSION['flash']);
-        return $this->view->render($response, $template, $data + ['user' => $this->user, 'csrf' => $_SESSION['csrf'] ?? '', 'flash' => $flash, 'request_path' => $this->requestPath]);
+        return $this->view->render($response, $template, $data + ['user' => $this->user, 'csrf' => $_SESSION['csrf'] ?? '', 'flash' => $flash, 'request_path' => $this->requestPath, 'labels' => $this->labels]);
     }
 
     private function redirect(ResponseInterface $response, string $path): ResponseInterface
