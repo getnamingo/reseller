@@ -84,9 +84,18 @@ An exposed command can still be unsupported by a particular registry protocol—
 Accounts without additional sign-in methods use username and password. If an
 authenticator app is enabled, include its current six-digit code as a string
 in the `totp` field. Each code can be accepted once. If any passkey is enabled,
-create a short-lived bearer token from **Account → Account security → API access**
-in the panel and use it for API requests. Password exchange is disabled for that
-account.
+password exchange is disabled for that account.
+
+Scheduled jobs can use a named bearer credential created from **Account →
+Account security → API credentials**. Send the credential directly in the
+`Authorization: Bearer <token>` header. Read-only credentials allow GET
+requests and can revoke themselves with `POST /v1/logout`. Full-access
+credentials use the account's API permissions.
+
+Credentials expire after the selected 30, 90, or 365 days. For rotation, create
+a replacement, update the job, then revoke the old credential in the same panel.
+Factor changes leave dedicated credentials active. Password changes, account
+suspension, and revoking all tokens also revoke the dedicated credentials.
 
 Login:
 

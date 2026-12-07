@@ -490,4 +490,8 @@ CREATE TABLE IF NOT EXISTS panel_passkeys (
     CONSTRAINT fk_passkey_account FOREIGN KEY (reseller_id) REFERENCES resellers(id)
 ) ENGINE=InnoDB;
 
+ALTER TABLE auth_tokens
+    ADD COLUMN IF NOT EXISTS api_label VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS api_scope ENUM('read', 'full') NULL;
+
 INSERT IGNORE INTO schema_migrations (version) VALUES ('015_panel_mfa');

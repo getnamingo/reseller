@@ -27,6 +27,7 @@ use Throwable;
 final class PanelSecurity
 {
     private const PROOF_TTL = 300;
+    private const API_CREDENTIAL_DAYS = [30, 90, 365];
 
     public function __construct(private readonly PDO $pdo)
     {
@@ -92,8 +93,15 @@ final class PanelSecurity
             'totp_enabled' => self::hasTotp($this->pdo, $owner),
             'passkeys' => PanelData::rows($this->pdo, 'SELECT id, label, created_at, last_used_at FROM panel_passkeys
                 WHERE reseller_id = ? ORDER BY created_at, id', [$owner]),
+            'api_credentials' => PanelData::rows($this->pdo, 'SELECT id, api_label, api_scope, expires_at, last_used_at FROM auth_tokens
+                WHERE reseller_id = ? AND api_scope IS NOT NULL AND revoked_at IS NULL AND expires_at > UTC_TIMESTAMP(6)
+                ORDER BY created_at DESC, id DESC', [$owner]),
+            'api_credential_days' => self::API_CREDENTIAL_DAYS,
             'recent' => self::recentlyConfirmed(),
         ];
+        if ($data['recent']) {
+            $data['api_credential_key'] = $_SESSION['api_credential_key'] ??= Util::token();
+        }
         $secret = $data['recent'] && !$data['totp_enabled'] ? self::pendingTotp($owner) : null;
         if ($secret !== null) {
             $data['totp_secret'] = $secret;
@@ -159,12 +167,47 @@ final class PanelSecurity
         });
     }
 
-    public function createApiToken(array $user, string $ip): array
+    public function createApiCredential(array $user, array $input, string $ip): array
     {
         self::requireRecentProof();
-        return $this->transaction(function () use ($user, $ip): array {
+        $key = $input['credential_key'] ?? null;
+        if (!is_string($key) || !hash_equals($_SESSION['api_credential_key'] ?? '', $key) || $key === '') {
+            throw new ApiException(409, 'api_credential_form_expired', 'Reload Account security before creating a credential.');
+        }
+        $label = is_string($input['label'] ?? null) ? trim($input['label']) : '';
+        $scope = $input['scope'] ?? null;
+        $days = filter_var($input['days'] ?? null, FILTER_VALIDATE_INT);
+        if ($label === '' || mb_strlen($label) > 80 || preg_match('/[\x00-\x1F\x7F]/', $label)
+            || !in_array($scope, ['read', 'full'], true) || !in_array($days, self::API_CREDENTIAL_DAYS, true)) {
+            throw new ApiException(422, 'invalid_api_credential', 'Enter a credential name and choose its access and expiry.');
+        }
+
+        $token = $this->transaction(function () use ($user, $ip, $label, $scope, $days): array {
             $this->lockAccount($user['id'], $user['token_id']);
-            return Auth::issueToken($this->pdo, $user['id'], $ip, 'panel.api_token_created');
+            return Auth::issueToken($this->pdo, $user['id'], $ip, 'panel.api_credential_created',
+                ['label' => $label, 'scope' => $scope, 'ttl' => $days * 86400]);
+        });
+        unset($_SESSION['api_credential_key']);
+        return $token;
+    }
+
+    public function revokeApiCredential(array $user, mixed $id, string $ip): void
+    {
+        self::requireRecentProof();
+        if (!is_string($id) || !Util::isUuid($id)) {
+            throw new ApiException(422, 'invalid_api_credential', 'Choose an API credential to revoke.');
+        }
+        $this->transaction(function () use ($user, $id, $ip): void {
+            $owner = $user['id'];
+            $this->lockAccount($owner, $user['token_id']);
+            if (PanelData::rows($this->pdo, 'SELECT id FROM auth_tokens WHERE id = ? AND reseller_id = ? AND api_scope IS NOT NULL', [$id, $owner]) === []) {
+                throw new ApiException(404, 'api_credential_not_found', 'API credential was not found.');
+            }
+            $update = $this->pdo->prepare('UPDATE auth_tokens SET revoked_at = UTC_TIMESTAMP(6) WHERE id = ? AND revoked_at IS NULL');
+            $update->execute([$id]);
+            if ($update->rowCount() === 1) {
+                Audit::record($this->pdo, $owner, 'panel.api_credential_revoked', 'token', $id, $ip);
+            }
         });
     }
 
@@ -175,7 +218,7 @@ final class PanelSecurity
             $owner = $user['id'];
             $this->lockAccount($owner, $user['token_id']);
             $action($owner);
-            $this->pdo->prepare('UPDATE auth_tokens SET revoked_at = UTC_TIMESTAMP(6) WHERE reseller_id = ? AND revoked_at IS NULL')
+            $this->pdo->prepare('UPDATE auth_tokens SET revoked_at = UTC_TIMESTAMP(6) WHERE reseller_id = ? AND api_scope IS NULL AND revoked_at IS NULL')
                 ->execute([$owner]);
             Audit::record($this->pdo, $owner, $event, 'reseller', $owner, $ip);
             return Auth::issueToken($this->pdo, $owner, $ip, 'panel.session_rotated');
@@ -187,7 +230,7 @@ final class PanelSecurity
     {
         $account = PanelData::rows($this->pdo, "SELECT id FROM resellers WHERE id = ? AND status = 'active' FOR UPDATE", [$owner]);
         if ($account === [] || ($tokenId !== null && PanelData::rows($this->pdo, 'SELECT id FROM auth_tokens WHERE id = ?
-            AND reseller_id = ? AND revoked_at IS NULL AND expires_at > UTC_TIMESTAMP(6) FOR UPDATE', [$tokenId, $owner]) === [])) {
+            AND reseller_id = ? AND api_scope IS NULL AND revoked_at IS NULL AND expires_at > UTC_TIMESTAMP(6) FOR UPDATE', [$tokenId, $owner]) === [])) {
             throw new ApiException(401, 'invalid_credentials', 'Sign in again to continue.');
         }
     }

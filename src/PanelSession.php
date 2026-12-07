@@ -70,7 +70,7 @@ final class PanelSession
             return null;
         }
         try {
-            $user = Auth::authenticate($pdo, 'Bearer ' . $token);
+            $user = Auth::authenticate($pdo, 'Bearer ' . $token, panelSession: true);
         } catch (ApiException) {
             self::clear();
             return null;

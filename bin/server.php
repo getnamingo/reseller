@@ -264,6 +264,8 @@ $server->on('Request', static function (Request $request, Response $response) us
             return;
         }
 
+        Auth::requireApiMethod($user, $method);
+
         if ($method === 'GET' && $path === '/v1/account') {
             $profile = $pdo->prepare('SELECT display_name, company, email, phone, address, country_code FROM resellers WHERE id = ?');
             $profile->execute([$user['id']]);

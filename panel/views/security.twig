@@ -3,7 +3,7 @@
 {% if not recent %}
 <div class="card card-body mb-4">
   <h2 class="card-title">Confirm your identity</h2>
-  <p>Confirm your identity to manage sign-in methods or create an API token.</p>
+  <p>Confirm your identity to manage sign-in methods or manage API credentials.</p>
   {% if passkeys %}
     {% if passkeys_available %}
     <form data-passkey="/account/security/confirm">
@@ -78,7 +78,7 @@
         {% endfor %}
       </ul>
       {% else %}
-      <p>Adding your first passkey switches your account to passkey sign-in and revokes other sessions and existing API tokens.</p>
+      <p>Adding your first passkey switches your account to passkey sign-in and ends your other sign-in sessions.</p>
       {% endif %}
       {% if recent and passkeys_available %}
       <form data-passkey="/account/security/passkey" data-passkey-create>
@@ -93,14 +93,51 @@
 </div>
 
 <section class="card card-body mt-4">
-  <h2 class="card-title">API access</h2>
-  <p>Create a bearer token for scripts and integrations. The token is displayed once and uses the usual API token expiry.</p>
+  <h2 class="card-title">API credentials</h2>
+  <p>Create a credential for a script or scheduled job. Its token is shown once.</p>
   {% if issued_token %}
-  <label class="form-label">API token<input class="form-control font-monospace" type="text" value="{{ issued_token.access_token }}" autocomplete="off" spellcheck="false" readonly></label>
-  {% elseif recent %}
+  <div class="alert alert-success" role="status">
+    <label class="form-label mb-0">API token<input class="form-control font-monospace mt-2" type="text" value="{{ issued_token.access_token }}" autocomplete="off" spellcheck="false" readonly></label>
+    <div class="mt-2">Copy the token now. This is the only time it is shown.</div>
+  </div>
+  {% endif %}
+  {% if api_credentials %}
+  <div class="table-responsive mb-3">
+    <table class="table table-vcenter">
+      <thead><tr><th>Name</th><th>Access</th><th>Expires (UTC)</th><th>Last used (UTC)</th>{% if recent %}<th></th>{% endif %}</tr></thead>
+      <tbody>
+        {% for credential in api_credentials %}
+        <tr>
+          <td>{{ credential.api_label }}</td>
+          <td>{{ credential.api_scope == 'read' ? 'Read-only' : 'Full access' }}</td>
+          <td>{{ credential.expires_at|date('Y-m-d H:i', 'UTC') }}</td>
+          <td>{{ credential.last_used_at ? credential.last_used_at|date('Y-m-d H:i', 'UTC') : 'Never' }}</td>
+          {% if recent %}
+          <td class="text-end">
+            <form method="post" action="/account/security">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="credential_id" value="{{ credential.id }}">
+              <button class="btn btn-sm btn-outline-danger" name="action" value="api-credential-revoke">Revoke</button>
+            </form>
+          </td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  {% if recent %}
   <form method="post" action="/account/security">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button class="btn btn-outline-primary" name="action" value="api-token">Create API token</button>
+    <input type="hidden" name="credential_key" value="{{ api_credential_key }}">
+    <div class="row align-items-end g-3 mb-3">
+      <div class="col-md-5"><label class="form-label">Credential name<input class="form-control" name="label" placeholder="For example, daily domain export" maxlength="80" required></label></div>
+      <div class="col-md-4"><label class="form-label" for="api-credential-scope">Access</label><select class="form-select" id="api-credential-scope" name="scope"><option value="read">Read-only</option><option value="full">Full access</option></select></div>
+      <div class="col-md-3"><label class="form-label" for="api-credential-days">Expires in</label><select class="form-select" id="api-credential-days" name="days">{% for days in api_credential_days %}<option value="{{ days }}"{% if days == 90 %} selected{% endif %}>{{ days }} days</option>{% endfor %}</select></div>
+    </div>
+    <div class="form-hint mb-3">Read-only permits GET requests. Full access uses your account's API permissions.</div>
+    <button class="btn btn-outline-primary" name="action" value="api-credential-create">Create API credential</button>
   </form>
   {% endif %}
 </section>

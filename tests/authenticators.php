@@ -76,6 +76,22 @@ function request(string $path, ?array $input = null, bool $csrf = true): Respons
     );
 }
 
+function credentialForm(string $label, string $scope = 'read', string $days = '90'): array
+{
+    request('/account/security');
+    return ['action' => 'api-credential-create', 'label' => $label, 'scope' => $scope, 'days' => $days,
+        'credential_key' => $_SESSION['api_credential_key'] ?? ''];
+}
+
+function issuedCredential(Response $response): string
+{
+    check($response->getStatusCode() === 200 && $response->getHeaderLine('Cache-Control') === 'no-store',
+        'Successful credential creation returns a private response');
+    check(preg_match('/value="([A-Za-z0-9_-]{43})" autocomplete="off" spellcheck="false" readonly/', (string) $response->getBody(), $match) === 1,
+        'New credential is shown once');
+    return $match[1];
+}
+
 function webauthnValue(string $bytes): string
 {
     return rtrim(strtr(base64_encode($bytes), '+/', '-_'), '=');
@@ -126,6 +142,27 @@ try {
     $_SESSION['identity_confirmed_at'] = time() - 600;
     check(request('/account/security', ['action' => 'totp-start'])->getStatusCode() === 403, 'An old session cannot start enrollment');
     check(request('/account/security', ['action' => 'confirm', 'password' => $password])->getStatusCode() === 303, 'Current credentials confirm identity');
+    $form = credentialForm('Nightly report');
+    check(request('/account/security', $form, false)->getStatusCode() === 403, 'Creating an API credential requires CSRF');
+    check(request('/account/security', array_replace($form, ['scope' => 'admin']))->getStatusCode() === 422
+        && request('/account/security', array_replace($form, ['days' => '999']))->getStatusCode() === 422,
+        'The server validates credential scope and expiry');
+    $reportToken = issuedCredential(request('/account/security', $form));
+    check(request('/account/security', $form)->getStatusCode() === 409, 'Repeating the same form does not create a second credential');
+    $settings = (string) request('/account/security')->getBody();
+    check(str_contains($settings, 'Nightly report') && !str_contains($settings, $reportToken), 'Panel lists metadata without the original secret');
+    $reportAuth = Auth::authenticate($pdo, 'Bearer ' . $reportToken);
+    Auth::requireApiMethod($reportAuth, 'GET');
+    check($reportAuth['id'] === $owner && $reportAuth['api_scope'] === 'read', 'Read-only credentials authenticate and permit GET');
+    denied('api_read_only', fn () => Auth::requireApiMethod($reportAuth, 'POST'));
+    $storedToken = $pdo->query("SELECT token_hash, TIMESTAMPDIFF(DAY, created_at, expires_at) AS days, last_used_at
+        FROM auth_tokens WHERE api_label = 'Nightly report'")->fetch();
+    check($storedToken['token_hash'] === hash('sha256', $reportToken, true) && (int) $storedToken['days'] >= 89 && $storedToken['last_used_at'] !== null,
+        'Only the hash is stored, with the selected expiry and last use');
+    denied('unauthorized', fn () => Auth::authenticate($pdo, 'Bearer ' . $reportToken, panelSession: true));
+    $sessionAuth = Auth::authenticate($pdo, 'Bearer ' . $_SESSION['api_token'], panelSession: true);
+    check($sessionAuth['api_scope'] === null, 'Normal panel tokens retain session access');
+
     check(request('/account/security', ['action' => 'totp-start'])->getStatusCode() === 303, 'Authenticated TOTP setup starts');
     $contents = (string) request('/account/security')->getBody();
     check(str_contains($contents, 'data:image/svg+xml;base64,') && str_contains($contents, 'Manual setup key'), 'TOTP QR and manual key render locally');
@@ -139,6 +176,8 @@ try {
     check(request('/account/security', ['action' => 'totp-enable', 'totp' => $enrollmentCode])->getStatusCode() === 303, 'A valid TOTP code enables the factor');
     check(!isset($_SESSION['totp_setup']) && PanelSecurity::hasTotp($pdo, $owner), 'Enrollment secret leaves the session');
     denied('unauthorized', fn () => Auth::authenticate($pdo, 'Bearer ' . $apiLogin['access_token']));
+    check(Auth::authenticate($pdo, 'Bearer ' . $reportToken)['token_id'] === $reportAuth['token_id'],
+        'Enabling TOTP leaves dedicated credentials active');
     $stored = $pdo->query('SELECT secret_nonce, secret_cipher FROM panel_totp')->fetch();
     check($stored['secret_cipher'] !== $secret && Crypto::decrypt($stored['secret_nonce'], $stored['secret_cipher'], 'panel-totp:' . $owner) === $secret,
         'TOTP secret is encrypted and bound to the account');
@@ -172,6 +211,8 @@ try {
         && PanelSecurity::hasPasskeys($pdo, $owner), 'Verified WebAuthn attestation registers the passkey');
     $passkeyId = $pdo->query('SELECT id FROM panel_passkeys')->fetchColumn();
     denied('unauthorized', fn () => Auth::authenticate($pdo, 'Bearer ' . $beforeEnrollment));
+    check(Auth::authenticate($pdo, 'Bearer ' . $reportToken)['token_id'] === $reportAuth['token_id'],
+        'Enabling a passkey leaves dedicated credentials active');
     denied('passkey_required', fn () => Auth::login($pdo, 'test-customer', $password, '192.0.2.6', $totp->getCode($secret, time() + 30)));
     check(request('/logout', [])->getStatusCode() === 303, 'Sign out after enrolling a passkey');
 
@@ -184,21 +225,43 @@ try {
     check(request('/login/passkey/verify', $assertion)->getStatusCode() === 200
         && Auth::authenticate($pdo, 'Bearer ' . $_SESSION['api_token'])['id'] === $owner, 'A valid signed assertion signs in the credential owner');
     $_SESSION['identity_confirmed_at'] = time() - 600;
-    check(request('/account/security', ['action' => 'api-token'])->getStatusCode() === 403, 'Token creation requires current identity confirmation');
+    check(request('/account/security', ['action' => 'api-credential-create'])->getStatusCode() === 403
+        && request('/account/security', ['action' => 'api-credential-revoke', 'credential_id' => $reportAuth['token_id']])->getStatusCode() === 403,
+        'Creating or revoking API credentials requires current identity confirmation');
     $confirm = json_decode((string) request('/account/security/confirm/options', [])->getBody(), true)['publicKey'];
     $assertion = passkeyAssertion($key, $credentialId, $owner, $confirm['challenge'], 2);
     check(request('/account/security/confirm/verify', $assertion)->getStatusCode() === 200, 'A passkey confirms the current panel session');
-    check(request('/account/security', ['action' => 'api-token'])->getStatusCode() === 200, 'A verified session can mint an API bearer token');
+    $fullToken = issuedCredential(request('/account/security', credentialForm('Provision domains', 'full', '365')));
+    $fullAuth = Auth::authenticate($pdo, 'Bearer ' . $fullToken);
+    Auth::requireApiMethod($fullAuth, 'POST');
+    check($fullAuth['api_scope'] === 'full', 'A verified passkey session can create a credential that permits POST');
+    check(request('/account/security', ['action' => 'api-credential-revoke', 'credential_id' => $sessionAuth['token_id']])->getStatusCode() === 404,
+        'The dedicated credential list cannot revoke session tokens');
+    check(request('/account/security', ['action' => 'api-credential-revoke', 'credential_id' => $reportAuth['token_id']])->getStatusCode() === 303,
+        'A credential can be revoked individually after recent verification');
+    denied('unauthorized', fn () => Auth::authenticate($pdo, 'Bearer ' . $reportToken));
+    check(Auth::authenticate($pdo, 'Bearer ' . $fullToken)['token_id'] === $fullAuth['token_id'],
+        'Revoking one credential leaves other credentials active');
+    $expiredToken = issuedCredential(request('/account/security', credentialForm('Expired fixture', 'read', '30')));
+    $pdo->exec("UPDATE auth_tokens SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 DAY WHERE api_label = 'Expired fixture'");
+    denied('unauthorized', fn () => Auth::authenticate($pdo, 'Bearer ' . $expiredToken));
     check(request('/logout', [])->getStatusCode() === 303, 'Sign out before checking admin scope');
     check(request('/login', ['username' => 'test-admin', 'password' => $password])->getStatusCode() === 303
         && request('/account/security')->getStatusCode() === 200, 'Administrators can manage their own authenticators');
     check(request('/account/security', ['action' => 'passkey-remove', 'passkey_id' => $passkeyId])->getStatusCode() === 404
         && PanelSecurity::hasPasskeys($pdo, $owner), 'Another account cannot remove a passkey');
+    $page = (string) request('/account/security')->getBody();
+    check(!str_contains($page, 'Provision domains'), 'Administrators only list credentials for their own account here');
+    check(request('/account/security', ['action' => 'api-credential-revoke', 'credential_id' => $fullAuth['token_id']])->getStatusCode() === 404
+        && Auth::authenticate($pdo, 'Bearer ' . $fullToken)['id'] === $owner, 'Another account cannot revoke a credential');
+    $adminToken = issuedCredential(request('/account/security', credentialForm('Admin report')));
+    check((int) Auth::authenticate($pdo, 'Bearer ' . $adminToken)['role'] === 0, 'Administrators can create their own dedicated API credentials');
 
     $newPassword = 'An updated authenticator test password';
     $pdo->beginTransaction();
     Auth::replacePassword($pdo, $owner, password_hash($newPassword, PASSWORD_ARGON2ID));
     $pdo->commit();
+    denied('unauthorized', fn () => Auth::authenticate($pdo, 'Bearer ' . $fullToken));
     denied('passkey_required', fn () => Auth::login($pdo, 'test-customer', $newPassword, '192.0.2.6'));
     $security = new PanelSecurity($pdo);
     $recoveryPassword = 'An operator recovered test password';

@@ -197,10 +197,12 @@ again to make security changes.
   When the first passkey is saved, use **Sign in with a passkey**. Password sign-in
   is disabled for that account in the panel and the API. You can keep an
   authenticator app configured for use if you remove the last passkey.
-- **API access** creates a bearer token from a signed-in session after recent
-  identity confirmation. Copy it when shown. It expires under the usual
-  `TOKEN_TTL_SECONDS` setting. See [API authentication](api.md#api-use) for
-  script use.
+- **API credentials** creates a named bearer credential after recent identity
+  confirmation. Choose read-only or full account API access and an expiry of
+  30, 90, or 365 days. Copy the token when shown, then use the same page to see
+  expiry and last use or to revoke it. A job can keep using its credential when
+  you sign out or change authenticators. See [API authentication](api.md#api-use)
+  for script use.
 
 Use the HTTPS hostname in `PANEL_ORIGIN`. The configured origin and browser
 address must match. Passkeys are tied to the panel hostname. Non-production
@@ -208,8 +210,8 @@ address must match. Passkeys are tied to the panel hostname. Non-production
 when upgrading.
 
 Register a second passkey for recovery. Adding or removing an authenticator
-revokes the account's existing sessions and API tokens, then renews the current
-panel session. Removing the final passkey restores password sign-in with TOTP
+revokes tokens from username/password or passkey sign-ins and renews the
+current panel session. Removing the final passkey restores password sign-in with TOTP
 if it is enabled. Email password resets preserve enabled authenticators. If all
 authenticators are lost, an operator can verify the user's identity and run
 `php bin/manage.php user:recover-auth RESELLER_UUID` on the server. This sets a

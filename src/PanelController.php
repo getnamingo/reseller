@@ -544,9 +544,13 @@ final class PanelController
                         $this->security->removePasskey($this->user, $input['passkey_id'] ?? null, $ip);
                         $_SESSION['flash'] = 'Your passkey was removed.';
                         break;
-                    case 'api-token':
-                        $data['issued_token'] = $this->security->createApiToken($this->user, $ip);
+                    case 'api-credential-create':
+                        $data['issued_token'] = $this->security->createApiCredential($this->user, $input, $ip);
                         return $this->render($response, 'security.twig', $data + $this->security->settings($this->user));
+                    case 'api-credential-revoke':
+                        $this->security->revokeApiCredential($this->user, $input['credential_id'] ?? null, $ip);
+                        $_SESSION['flash'] = 'API credential revoked.';
+                        break;
                     default:
                         throw new ApiException(422, 'invalid_security_action', 'Choose an account security action.');
                 }
