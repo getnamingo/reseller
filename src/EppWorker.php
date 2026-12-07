@@ -60,7 +60,8 @@ final class EppWorker
         $commandAttempted = false;
         $lockName = null;
         $lockAcquired = false;
-        $requeue = false;
+        $retryAfter = null;
+        $connectionStarted = false;
         $finalizeError = null;
 
         try {
@@ -81,6 +82,10 @@ final class EppWorker
                 throw new RuntimeException('Encrypted registry or request data is invalid.');
             }
             $config = self::validateRegistryConfig($profile, $config);
+            if (isset($request['renewal_expiry'])) {
+                DomainRenewals::requireAutomaticTarget($pdo, $job['reseller_id'], $job['registry_id'],
+                    $request['params']['domainname'], $request['renewal_expiry']);
+            }
 
             $lockName = 'epp:' . substr(hash('sha256', $job['registry_id']), 0, 48);
             $lock = $pdo->prepare('SELECT GET_LOCK(?, ?)');
@@ -115,6 +120,7 @@ final class EppWorker
             if ($current->fetchColumn() !== 'processing') {
                 return ['ok' => true, 'status' => 'unchanged', 'job_uuid' => $jobId];
             }
+            $connectionStarted = true;
             $raw = self::withConnection($profile, $config, static function ($epp) use ($pdo, $job, $request, &$commandAttempted) {
                 if (isset($request['renewal_expiry'])) {
                     $name = $request['params']['domainname'];
@@ -134,7 +140,7 @@ final class EppWorker
             $status = Lifecycle::status($job['command'], $request['params'], $result);
         } catch (RegistryBusyException $e) {
             $result = ['error' => 'registry_busy', 'message' => $e->getMessage()];
-            $requeue = true;
+            $retryAfter = 5;
         } catch (RegistryLoginException $e) {
             $result = ['error' => 'registry_login_failed', 'message' => $e->getMessage()];
             $status = 'rejected';
@@ -148,8 +154,13 @@ final class EppWorker
                 ? 'unknown'
                 : 'rejected';
         } finally {
+            // Keep the same reservation and wallet hold only when the worker knows no renewal write was attempted.
+            if ($connectionStarted && !$commandAttempted && $status === 'rejected' && isset($request['renewal_expiry'])
+                && in_array($result['error'] ?? null, ['registry_connection_failed', 'registry_login_failed', 'expiry_unavailable'], true)) {
+                $retryAfter = 3600;
+            }
             // Commit ownership and funds before another registry command can execute.
-            if (!$requeue) {
+            if ($retryAfter === null) {
                 try {
                     Ledger::completeJob($pdo, $jobId, $status, $result, $eppCode);
                     if ($status === 'succeeded' && isset($config['login']['clID'])) {
@@ -168,15 +179,18 @@ final class EppWorker
             }
         }
 
-        if ($requeue) {
+        if ($retryAfter !== null) {
             $queue = $pdo->prepare(
-                "UPDATE epp_jobs SET status = 'queued', started_at = NULL, dispatch_until = NULL, next_attempt_at = UTC_TIMESTAMP(6) + INTERVAL 5 SECOND WHERE id = ? AND status = 'processing'"
+                "UPDATE epp_jobs SET status = 'queued', started_at = NULL, dispatch_until = NULL,
+                    next_attempt_at = TIMESTAMPADD(SECOND, ?, UTC_TIMESTAMP(6)), last_error = ?
+                 WHERE id = ? AND status = 'processing'"
             );
-            $queue->execute([$jobId]);
+            $queue->execute([$retryAfter, $result['error'], $jobId]);
             Audit::record($pdo, $job['reseller_id'], 'epp.job_deferred', 'job', $jobId, null, [
                 'command' => $job['command'],
                 'registry_uuid' => $job['registry_id'],
-                'reason' => 'registry_busy',
+                'reason' => $result['error'],
+                'retry_after_seconds' => $retryAfter,
             ]);
             return ['ok' => true, 'status' => $queue->rowCount() === 1 ? 'queued' : 'unchanged', 'job_uuid' => $jobId];
         }

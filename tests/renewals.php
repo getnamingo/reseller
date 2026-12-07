@@ -18,7 +18,7 @@
 declare(strict_types=1);
 
 use GuzzleHttp\Client;
-use Namingo\ResellerApi\{ApiException, Auth, Crypto, DomainRenewals, Domains, Ledger, PanelApi, PanelController, PanelSession, Util};
+use Namingo\ResellerApi\{ApiException, Auth, Crypto, Db, DomainRenewals, Domains, EppWorker, Ledger, PanelApi, PanelController, PanelSession, Util};
 use Nyholm\Psr7\{Response, ServerRequest};
 use PHPMailer\PHPMailer\PHPMailer;
 use Slim\Views\Twig;
@@ -112,7 +112,17 @@ try {
     check((int) value("SELECT COUNT(*) FROM schema_migrations WHERE version = '017_domain_renewals'") === 1,
         'The renewal schema upgrade can be repeated');
     $registry = Util::uuid();
-    [$nonce, $cipher] = Crypto::encrypt('{}', 'registry-config:' . $registry);
+    // Reserve a local port without listening so connection attempts fail before an EPP write.
+    $closedEndpoint = stream_socket_server('tcp://127.0.0.1:0', $errno, $error, STREAM_SERVER_BIND);
+    if ($closedEndpoint === false) {
+        throw new RuntimeException($error);
+    }
+    $port = (int) substr(strrchr(stream_socket_get_name($closedEndpoint, false), ':'), 1);
+    [$nonce, $cipher] = Crypto::encrypt(Util::json([
+        'connection' => ['host' => '127.0.0.1', 'port' => $port, 'timeout' => 3],
+        'login' => ['clID' => 'fixture', 'pw' => 'fixture'],
+    ]), 'registry-config:' . $registry);
+    (new ReflectionProperty(Db::class, 'pdo'))->setValue(null, $pdo);
     $pdo->prepare("INSERT INTO registries (id, name, profile, config_nonce, config_cipher) VALUES (?, 'Test registry', 'generic', ?, ?)")
         ->execute([$registry, $nonce, $cipher]);
     $pdo->prepare("INSERT INTO registry_tlds (registry_id, tld) VALUES (?, 'com')")->execute([$registry]);
@@ -161,6 +171,18 @@ try {
     check(count(array_filter($logs, static fn (array $log): bool => $log['event'] === 'automatic_renewal_deferred'
         && $log['reason'] === 'insufficient_funds')) === 1, 'A wallet failure is logged and delayed before retry');
 
+    check(EppWorker::process($job)['status'] === 'queued'
+        && (int) value('SELECT TIMESTAMPDIFF(MINUTE, UTC_TIMESTAMP(6), next_attempt_at) FROM epp_jobs WHERE id = ?', [$job]) >= 55
+        && value('SELECT last_error FROM epp_jobs WHERE id = ?', [$job]) === 'registry_connection_failed',
+        'The EPP worker requeues the same automatic renewal after a confirmed pre-write connection failure');
+    $renewals->run();
+    check(value("SELECT job_id FROM domain_renewal_cycles WHERE domainname = 'renew.com'") === $job
+        && (int) value("SELECT COUNT(*) FROM epp_jobs WHERE command = 'domain.renew' AND reseller_id = ?", [$owner]) === 1
+        && value('SELECT held_balance FROM wallets WHERE reseller_id = ?', [$owner]) === '10.0000',
+        'Retrying reuses the same cycle, job and wallet hold without reserving funds twice');
+    $pdo->prepare('UPDATE epp_jobs SET next_attempt_at = UTC_TIMESTAMP(6) WHERE id = ?')->execute([$job]);
+    check(EppWorker::process($job)['status'] === 'queued', 'The same attempt remains retryable after a second pre-write failure');
+
     $later = gmdate('Y-m-d', strtotime($expiry . ' +1 year UTC'));
     Ledger::completeJob($pdo, $job, 'succeeded', ['name' => 'renew.com', 'exDate' => $later], 1000);
     $renewals->run();
@@ -180,7 +202,33 @@ try {
         && (int) value("SELECT COUNT(*) FROM epp_jobs WHERE command = 'domain.renew' AND reseller_id = ?", [$poor]) === 1,
         'Registry rejection is reported, releases the hold and never retries the same expiry');
 
+    check((int) value('SELECT renewal_reminders FROM resellers WHERE id = ?', [$owner]) === 1
+        && str_contains((string) request('/account')->getBody(), 'send renewal and expiration notices to your customers yourself'),
+        'Reminder emails default on and resellers see the responsibility warning');
+    check(request('/account', ['renewal_reminders' => '0'], false)->getStatusCode() === 403
+        && request('/account', ['renewal_reminders' => '0'])->getStatusCode() === 303,
+        'Only a valid reseller form can turn off reminders');
+    registerFixture($owner, 'muted-reminder.com', 12);
+    registerFixture($owner, 'muted-expiry.com', -1);
+    $mutedRenewExpiry = registerFixture($owner, 'muted-renewal.com', 4);
+    registerFixture($poor, 'other-expiry.com', -1);
+    $renewals->run();
+    $mutedRenew = value("SELECT job_id FROM domain_renewal_cycles WHERE domainname = 'muted-renewal.com'");
+    check(!isset($mail['Domain renewal reminder · muted-reminder.com'], $mail['Domain expired · muted-expiry.com'])
+        && isset($mail['Domain expired · other-expiry.com']) && is_string($mutedRenew),
+        'Opt-out suppresses only the reseller’s scheduled reminders and preserves auto-renewal');
+    Ledger::completeJob($pdo, $mutedRenew, 'succeeded', ['name' => 'muted-renewal.com',
+        'exDate' => gmdate('Y-m-d', strtotime($mutedRenewExpiry . ' +1 year UTC'))], 1000);
+    $renewals->run();
+    check(isset($mail['Domain renewed · muted-renewal.com']), 'Operational renewal results still go to the account');
+
     $_ENV['PLATFORM_MODE'] = 'registrar';
+    check(!str_contains((string) request('/account')->getBody(), 'id="renewal-reminders"')
+        && request('/account', ['renewal_reminders' => '0'])->getStatusCode() === 403,
+        'Registrar mode neither displays nor accepts the reseller reminder switch');
+    $renewals->run();
+    check(isset($mail['Domain renewal reminder · muted-reminder.com'], $mail['Domain expired · muted-expiry.com']),
+        'Registrar reminders ignore an opt-out stored in reseller mode');
     $switchUrl = '/domains/' . $registry . '/override.com';
     $otherUrl = '/domains/' . $registry . '/exception.com';
     $overrideExpiry = registerFixture($owner, 'override.com', 4);
@@ -234,6 +282,10 @@ try {
     } catch (ApiException $e) {
         check($e->errorCode === 'auto_renewal_changed', 'The dispatch check detects a changed preference before the registry write');
     }
+    check(EppWorker::process($pending)['status'] === 'rejected'
+        && value('SELECT held_balance FROM wallets WHERE reseller_id = ?', [$owner]) === '0.0000',
+        'An opt-out before dispatch ends the attempt and releases the hold');
+    fclose($closedEndpoint);
 
     echo "PASS: $checks renewal automation assertions\n";
 } finally {

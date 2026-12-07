@@ -43,6 +43,28 @@ final class DomainRenewals
             ? 'COALESCE(o.auto_renew_override, r.auto_renew_domains)' : 'r.auto_renew_domains';
     }
 
+    public static function accountCanDisableReminders(array $user): bool
+    {
+        return (int) $user['role'] === 1 && Config::get('PLATFORM_MODE', 'reseller') === 'reseller';
+    }
+
+    private static function remindersSql(): string
+    {
+        return Config::get('PLATFORM_MODE', 'reseller') === 'reseller' ? 'r.renewal_reminders = 1' : '1 = 1';
+    }
+
+    public static function setReminderPreference(PDO $pdo, array $user, mixed $value, string $ip): void
+    {
+        if (!self::accountCanDisableReminders($user)) {
+            throw new ApiException(403, 'renewal_reminders_unavailable', 'Only reseller accounts can change this reminder setting.');
+        }
+        if (!in_array($value, ['0', '1'], true)) {
+            throw new ApiException(422, 'invalid_renewal_reminders', 'Choose whether to receive renewal and expiration reminders.');
+        }
+        $pdo->prepare('UPDATE resellers SET renewal_reminders = ? WHERE id = ? AND role = 1')->execute([$value, $user['id']]);
+        Audit::record($pdo, $user['id'], 'domain.renewal_reminders', 'reseller', $user['id'], $ip, ['enabled' => $value === '1']);
+    }
+
     public static function setAccountPreference(PDO $pdo, array $user, mixed $value, string $ip): void
     {
         if ((int) $user['role'] !== 1 || !in_array($value, ['0', '1'], true)) {
@@ -176,7 +198,7 @@ final class DomainRenewals
     private function refreshExpiry(): void
     {
         $enabled = self::preferenceSql();
-        $mail = PanelAccounts::emailAvailable() ? " OR r.email <> ''" : '';
+        $mail = PanelAccounts::emailAvailable() ? " OR (r.email <> '' AND " . self::remindersSql() . ')' : '';
         $domains = PanelData::rows($this->pdo, "SELECT o.reseller_id, o.registry_id, o.object_name AS domainname
             FROM object_ownership o JOIN resellers r ON r.id = o.reseller_id JOIN registries g ON g.id = o.registry_id
             JOIN reseller_registries rr ON rr.registry_id = o.registry_id AND rr.reseller_id = o.reseller_id
@@ -259,11 +281,13 @@ final class DomainRenewals
     private function sendNotices(): void
     {
         $join = self::joinCycle();
+        $reminders = self::remindersSql();
         $domains = PanelData::rows($this->pdo, "SELECT o.reseller_id, o.registry_id, o.object_name AS domainname,
                 o.domain_expires_on AS expires_on, r.email, DATEDIFF(o.domain_expires_on, UTC_DATE()) AS days_left
             FROM object_ownership o JOIN resellers r ON r.id = o.reseller_id LEFT JOIN domain_renewal_cycles c ON {$join}
             WHERE o.object_type = 'domain' AND o.active = 1 AND o.domain_state = 'active' AND o.job_id IS NULL
-            AND r.role = 1 AND r.status = 'active' AND r.email <> '' AND o.expiry_checked_at >= UTC_TIMESTAMP(6) - INTERVAL 1 DAY
+            AND r.role = 1 AND r.status = 'active' AND r.email <> '' AND {$reminders}
+            AND o.expiry_checked_at >= UTC_TIMESTAMP(6) - INTERVAL 1 DAY
             AND o.domain_expires_on BETWEEN UTC_DATE() - INTERVAL 5 DAY AND UTC_DATE() + INTERVAL 30 DAY
             AND (c.notice_retry_at IS NULL OR c.notice_retry_at <= UTC_TIMESTAMP(6))
             AND ((DATEDIFF(o.domain_expires_on, UTC_DATE()) BETWEEN 8 AND 30 AND c.month_notice_at IS NULL)
@@ -323,9 +347,11 @@ final class DomainRenewals
 
     private function notice(array $domain, string $column, string $subject, string $message): void
     {
+        $reminders = $column === 'problem_notice_at' ? '1 = 1' : self::remindersSql();
         $current = PanelData::rows($this->pdo, "SELECT r.email FROM object_ownership o JOIN resellers r ON r.id = o.reseller_id
             WHERE o.reseller_id = ? AND o.registry_id = ? AND o.object_name = ? AND o.domain_expires_on = ?
-            AND o.object_type = 'domain' AND o.active = 1 AND o.domain_state = 'active' AND o.job_id IS NULL AND r.status = 'active'", self::cycleKey($domain))[0] ?? null;
+            AND o.object_type = 'domain' AND o.active = 1 AND o.domain_state = 'active' AND o.job_id IS NULL AND r.status = 'active'
+            AND {$reminders}", self::cycleKey($domain))[0] ?? null;
         if ($current === null || $current['email'] === '') {
             return;
         }

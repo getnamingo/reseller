@@ -300,6 +300,11 @@ plus an expiration notice if the domain remains unrenewed after its expiry
 date. The job sends one notice per window and expiry date. Imported domains
 enter the schedule after a successful registry sync confirms their expiry.
 
+In reseller mode, **Account → Renewal and expiration emails** can turn these
+reminders off for that account. If you turn them off, you must send renewal and
+expiration notices to your customers yourself. The setting applies to scheduled
+reminders. Automatic renewal continues to send its own result and funding notices.
+
 In either mode, set **Account → Automatic domain renewal** to **On** to renew
 eligible domains for one year from wallet credit during the final seven days
 before expiry. It starts off for all accounts. Registrar customers can choose
@@ -309,8 +314,10 @@ each managed domain. Resellers use their account-wide setting.
 Namingo rechecks the registry expiry before submitting a paid renewal and
 uses the existing wallet hold and EPP job workflow. If credit is insufficient,
 Namingo emails the account and retries daily while the domain remains eligible.
-A definitive rejection releases the hold and requires manual action. Pending
-or uncertain jobs retain their holds for reconciliation. Successful and failed
+A transient connection, login, or expiry-check failure before the renewal write
+retries the same job after an hour with the existing wallet hold. A definitive
+rejection releases the hold. Pending or uncertain jobs retain their holds for
+reconciliation. Successful and failed
 automatic renewals appear in **Jobs** and are reported to the account email.
 The existing invoicing behavior follows the platform mode.
 

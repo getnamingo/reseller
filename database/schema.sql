@@ -507,7 +507,8 @@ CREATE TABLE IF NOT EXISTS panel_totp_recovery_codes (
 INSERT IGNORE INTO schema_migrations (version) VALUES ('016_totp_recovery_codes');
 
 ALTER TABLE resellers
-    ADD COLUMN IF NOT EXISTS auto_renew_domains TINYINT(1) NOT NULL DEFAULT 0;
+    ADD COLUMN IF NOT EXISTS auto_renew_domains TINYINT(1) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS renewal_reminders TINYINT(1) NOT NULL DEFAULT 1;
 
 ALTER TABLE object_ownership
     ADD COLUMN IF NOT EXISTS auto_renew_override TINYINT(1) NULL,

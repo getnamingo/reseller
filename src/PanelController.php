@@ -131,8 +131,13 @@ final class PanelController
                 return $this->redirect($response, '/login');
             }
             if ($path === '/account' && $method === 'POST') {
-                DomainRenewals::setAccountPreference($this->pdo, $this->user, $input['auto_renew'] ?? null, $ip);
-                $_SESSION['flash'] = 'Automatic renewal preference saved.';
+                if (array_key_exists('renewal_reminders', $input)) {
+                    DomainRenewals::setReminderPreference($this->pdo, $this->user, $input['renewal_reminders'], $ip);
+                    $_SESSION['flash'] = 'Renewal reminder preference saved.';
+                } else {
+                    DomainRenewals::setAccountPreference($this->pdo, $this->user, $input['auto_renew'] ?? null, $ip);
+                    $_SESSION['flash'] = 'Automatic renewal preference saved.';
+                }
                 return $this->redirect($response, '/account');
             }
             if ($path === '/account/security') {
@@ -1013,7 +1018,8 @@ final class PanelController
                     'statuses' => ['queued', 'processing', 'succeeded', 'rejected', 'unknown', 'pending']]);
             case '/account':
                 return $this->render($response, 'account.twig', $data + ['title' => $this->labels['account'],
-                    'account' => PanelData::rows($this->pdo, 'SELECT id, username, display_name, company, email, phone, address, country_code, company_number, vat_number, billing_email, billing_city, billing_postcode, invoice_tax_mode, invoice_vat_rate, invoice_tax_note, auto_renew_domains, role, status, currency, created_at FROM resellers WHERE id = ?', [$id])[0] ?? [],
+                    'account' => PanelData::rows($this->pdo, 'SELECT id, username, display_name, company, email, phone, address, country_code, company_number, vat_number, billing_email, billing_city, billing_postcode, invoice_tax_mode, invoice_vat_rate, invoice_tax_note, auto_renew_domains, renewal_reminders, role, status, currency, created_at FROM resellers WHERE id = ?', [$id])[0] ?? [],
+                    'can_disable_reminders' => DomainRenewals::accountCanDisableReminders($this->user),
                     'access' => PanelData::access($this->pdo, $id),
                     'access_columns' => ['registry' => 'Registry', 'registry_id' => 'UUID', 'profile' => 'Profile', 'registry_enabled' => 'Registry enabled', 'access_enabled' => 'Access enabled',
                         'tld' => 'TLD', 'tld_enabled' => 'TLD enabled', 'permitted' => 'TLD permitted']]);

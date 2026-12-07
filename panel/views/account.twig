@@ -17,6 +17,20 @@
       <div class="col-auto"><button class="btn btn-primary">Save renewal preference</button></div>
     </form>
     <div class="form-hint mt-2">When enabled, Namingo renews eligible domains for one year using available wallet credit during the final seven days before expiry.</div>
+    {% if can_disable_reminders %}
+    <hr>
+    <form method="post" action="/account" class="row g-3 align-items-end">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="col-sm-5"><label for="renewal-reminders" class="form-label">Renewal and expiration emails</label>
+        <select id="renewal-reminders" name="renewal_reminders" class="form-select" aria-describedby="renewal-reminders-help">
+          <option value="1"{% if account.renewal_reminders %} selected{% endif %}>On</option>
+          <option value="0"{% if not account.renewal_reminders %} selected{% endif %}>Off</option>
+        </select>
+      </div>
+      <div class="col-auto"><button class="btn btn-outline-primary">Save reminder preference</button></div>
+    </form>
+    <div class="form-hint mt-2" id="renewal-reminders-help">If you turn these reminders off, you must send renewal and expiration notices to your customers yourself.</div>
+    {% endif %}
   </div>
 </div>
 {% endif %}
