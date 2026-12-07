@@ -500,16 +500,29 @@ Checkout shows net, VAT and the existing VAT-inclusive price. The purchase run
 issues a document for each settled service charge. Wallet top-ups and rejected or
 unsettled registry operations do not generate purchase documents.
 
-Set `INVOICE_B2C_TAX_RULES` to a JSON object keyed by the customer's two-letter
-billing country. Each rule takes a quoted decimal `rate`, a `document` of `invoice` or
-`receipt`, and an optional `note`. Invoice is the default document. A zero rate
-requires a tax basis note. A billing country without a configured rule cannot
-complete an individual purchase while invoicing is enabled.
+For individual purchases, Namingo looks up the standard VAT rate for the EU
+member state in the billing address using [Ibericode VAT](https://github.com/ibericode/vat).
+The panel and API cache the public rates in their existing private session and
+runtime directories. A cache refresh is attempted on demand after 12 hours. The
+library can use a previously cached rate if the feed is temporarily unavailable.
 
-The operator chooses the rate and document for each market. This uses a
-customer-declared billing country. Any required customer-location evidence,
-fiscal receipt integration or statutory reporting belongs to the operator's
-tax workflow. Rules on the place of taxation and invoice requirements vary.
+Use `INVOICE_B2C_TAX_RULES` for overrides and countries without an automatic rate.
+Set it to a JSON object keyed by the two-letter billing country. An explicit
+quoted decimal `rate` takes precedence for any country. A zero rate requires a
+tax basis `note`. Set `document` to `invoice` (the default) or `receipt`. An EU
+country rule can set the document without overriding the standard rate.
+Countries outside the automatic lookup require an explicit rate before
+individual purchases can proceed.
+
+```dotenv
+INVOICE_B2C_TAX_RULES='{"BG":{"document":"receipt"},"GB":{"rate":"20.00"}}'
+```
+
+These are country-level defaults based on the customer-declared billing address.
+The operator configures any exceptions, such as reduced rates or special territories.
+Any required customer-location evidence, fiscal receipt integration or statutory
+reporting belongs to the operator's tax workflow. Rules on the place of taxation
+and invoice requirements vary.
 [Place of taxation](https://taxation-customs.ec.europa.eu/taxation/vat/vat-directive/place-taxation_en)
 and [VAT invoicing](https://taxation-customs.ec.europa.eu/taxation/vat/vat-businesses/invoicing_en).
 

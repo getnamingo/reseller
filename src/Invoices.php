@@ -23,6 +23,8 @@ use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use DateTimeImmutable;
 use DateTimeZone;
+use Ibericode\Vat\Countries;
+use Ibericode\Vat\Rates;
 use PDO;
 
 final class Invoices
@@ -74,19 +76,22 @@ final class Invoices
         }
         $document = 'invoice';
         if ($buyer['billing_type'] === 'individual') {
-            $rules = json_decode(Config::get('INVOICE_B2C_TAX_RULES', '{}'), true, 16, JSON_THROW_ON_ERROR);
-            $rule = $rules[$buyer['country_code']] ?? null;
-            if (!is_array($rule)) {
-                if ($buyer['country_code'] === '') {
-                    throw new ApiException(422, 'billing_incomplete', 'Set your billing country before purchasing.');
-                }
-                throw new ApiException(422, 'billing_country_unconfigured', 'Individual purchases are unavailable for this billing country.');
+            $country = $buyer['country_code'];
+            if ($country === '') {
+                throw new ApiException(422, 'billing_incomplete', 'Set your billing country before purchasing.');
             }
-            $rate = $rule['rate'] ?? null;
+            $rules = json_decode(Config::get('INVOICE_B2C_TAX_RULES', '{}'), true, 16, JSON_THROW_ON_ERROR);
+            if (!is_array($rules) || (array_key_exists($country, $rules) && !is_array($rules[$country]))) {
+                throw new ApiException(422, 'billing_tax_invalid', 'The purchase tax rule needs administrator review.');
+            }
+            $rule = $rules[$country] ?? [];
             $document = $rule['document'] ?? 'invoice';
             $note = $rule['note'] ?? '';
-            if (!is_string($rate) || preg_match('/^(?:[0-9]|[1-9][0-9])(?:\.[0-9]{1,2})?$/D', $rate) !== 1
-                || !in_array($document, ['invoice', 'receipt'], true) || !is_string($note) || mb_strlen($note) > 1000) {
+            if (!in_array($document, ['invoice', 'receipt'], true) || !is_string($note) || mb_strlen($note) > 1000) {
+                throw new ApiException(422, 'billing_tax_invalid', 'The purchase tax rule needs administrator review.');
+            }
+            $rate = array_key_exists('rate', $rule) ? $rule['rate'] : self::standardEuRate($country);
+            if (!is_string($rate) || preg_match('/^(?:[0-9]|[1-9][0-9])(?:\.[0-9]{1,2})?$/D', $rate) !== 1) {
                 throw new ApiException(422, 'billing_tax_invalid', 'The purchase tax rule needs administrator review.');
             }
             $rate = BigDecimal::of($rate)->toScale(2);
@@ -104,6 +109,28 @@ final class Invoices
             ])),
             'document_type' => $document,
         ];
+    }
+
+    private static function standardEuRate(string $country): string
+    {
+        // Ibericode also lists special territories outside the EU VAT area for services.
+        if (!(new Countries())->isCountryCodeInEU($country) || in_array($country, ['AX', 'GF', 'GP', 'MQ', 'RE', 'XI', 'YT'], true)) {
+            throw new ApiException(422, 'billing_country_unconfigured', 'Individual purchases are unavailable for this billing country.');
+        }
+
+        // Use the private writable directory already provided to each process.
+        $directory = session_status() === PHP_SESSION_ACTIVE ? session_save_path() : Config::get('RUNTIME_DIR', '/run/namingo-epp-api');
+        if ($directory !== '' && is_dir($directory) && is_writable($directory)) {
+            try {
+                $rate = (new Rates($directory . '/eu-vat-rates.json'))->getRateForCountry($country);
+                if ($rate > 0) {
+                    return (string) $rate;
+                }
+            } catch (\Exception | \TypeError) {
+                // A cold cache may be unavailable while the rate feed is down.
+            }
+        }
+        throw new ApiException(503, 'billing_vat_rates_unavailable', 'VAT rates are temporarily unavailable. Try again later.');
     }
 
     public static function splitVat(string $gross, string $rate): array

@@ -154,8 +154,41 @@ try {
         && value('SELECT invoice_tax_mode FROM resellers WHERE id = ?', [$buyer]) === 'unconfigured', 'Customer cannot override the tax rule');
 
     $rules = $_ENV['INVOICE_B2C_TAX_RULES'];
+    $ratesFile = session_save_path() . '/eu-vat-rates.json';
+    $rateData = Util::json(['BG' => [
+        ['effective_from' => '2035-01-01T00:00:00+00:00', 'rates' => ['standard' => 25]],
+        ['effective_from' => '2020-01-01T00:00:00+00:00', 'rates' => ['standard' => 19.5]],
+    ]]);
+    file_put_contents($ratesFile, $rateData);
+    $_ENV['INVOICE_B2C_TAX_RULES'] = '{}';
+    $billing = Invoices::purchaseBilling($pdo, $buyer);
+    check($billing['buyer']['invoice_vat_rate'] === '19.50' && $billing['document_type'] === 'invoice',
+        'EU billing uses the effective standard rate and defaults to an invoice');
+    $_ENV['INVOICE_B2C_TAX_RULES'] = '{"BG":{"document":"receipt"}}';
+    $billing = Invoices::purchaseBilling($pdo, $buyer);
+    check($billing['buyer']['invoice_vat_rate'] === '19.50' && $billing['document_type'] === 'receipt',
+        'A receipt preference can use the automatic rate');
+    $_ENV['INVOICE_B2C_TAX_RULES'] = '{"BG":{"rate":null}}';
+    denied(fn () => Invoices::purchaseBilling($pdo, $buyer), 'billing_tax_invalid');
+
+    Admin::updateAccount($pdo, $buyer, ['country_code' => 'GB']);
     $_ENV['INVOICE_B2C_TAX_RULES'] = '{}';
     denied(fn () => Invoices::purchaseBilling($pdo, $buyer), 'billing_country_unconfigured');
+    $_ENV['INVOICE_B2C_TAX_RULES'] = '{"GB":{"rate":"20.00"}}';
+    check(Invoices::purchaseBilling($pdo, $buyer)['buyer']['invoice_vat_rate'] === '20.00',
+        'An explicit rate enables purchases from a non-EU billing country');
+    Admin::updateAccount($pdo, $buyer, ['country_code' => 'BG']);
+
+    session_write_close();
+    $_ENV['RUNTIME_DIR'] = $work . '/runtime';
+    $_ENV['INVOICE_B2C_TAX_RULES'] = '{}';
+    denied(fn () => Invoices::purchaseBilling($pdo, $buyer), 'billing_vat_rates_unavailable');
+    mkdir($_ENV['RUNTIME_DIR'], 0700);
+    file_put_contents($_ENV['RUNTIME_DIR'] . '/eu-vat-rates.json', $rateData);
+    check(Invoices::purchaseBilling($pdo, $buyer)['buyer']['invoice_vat_rate'] === '19.50',
+        'Non-panel callers use the private runtime cache');
+    PanelSession::start($root);
+
     $_ENV['INVOICE_B2C_TAX_RULES'] = '{"BG":{"rate":"0.00","document":"receipt"}}';
     denied(fn () => Invoices::purchaseBilling($pdo, $buyer), 'billing_tax_invalid');
     $_ENV['INVOICE_B2C_TAX_RULES'] = '{"BG":{"rate":"0.00","document":"receipt","note":"Test zero rate basis"}}';
@@ -169,7 +202,7 @@ try {
     Ledger::completeJob($pdo, $row['data']['check'], 'succeeded', ['domains' => [['name' => 'example.com', 'avail' => true]]], 1000);
     $review = (string) request('/orders/' . $order)->getBody();
     check(str_contains($review, 'Net 10.0000 EUR') && str_contains($review, 'VAT 20.00%') && str_contains($review, '2.0000 EUR'),
-        'Checkout shows the tax split for an unchanged gross price');
+        'Checkout uses the explicit EU rate in preference to the cached standard rate');
 
     Admin::updateAccount($pdo, $buyer, ['display_name' => 'Updated Buyer', 'billing_email' => 'new@example.test', 'country_code' => 'FR']);
     $_ENV['INVOICE_B2C_TAX_RULES'] = '{"FR":{"rate":"10.00","document":"invoice"}}';
