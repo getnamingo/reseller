@@ -870,6 +870,7 @@ final class Ledger
         string $command,
         string $idempotencyKey,
         array $params,
+        ?array $quote = null,
     ): array {
         if (preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/D', $idempotencyKey) !== 1) {
             throw new ApiException(422, 'invalid_idempotency_key', 'Idempotency-Key must contain 8-128 safe ASCII characters.');
@@ -888,6 +889,13 @@ final class Ledger
                 return ['existing' => true, 'job_id' => $existing['id'], 'status' => $existing['status']];
             }
 
+            if ($quote !== null) {
+                $active = $pdo->prepare("SELECT 1 FROM resellers WHERE id = ? AND status = 'active'");
+                $active->execute([$resellerId]);
+                if (!$active->fetchColumn()) {
+                    throw new ApiException(403, 'account_inactive', 'This account is unavailable for registration.');
+                }
+            }
             $access = $pdo->prepare(
                 'SELECT r.profile FROM registries r JOIN reseller_registries rr ON rr.registry_id = r.id
                  WHERE r.id = ? AND rr.reseller_id = ? AND r.enabled = 1 AND rr.enabled = 1 LIMIT 1'
@@ -918,6 +926,9 @@ final class Ledger
             [$price, $currency] = self::price($pdo, $registryId, $resellerId, $command, $params, $wallet['currency']);
             if ($currency !== $wallet['currency']) {
                 throw new ApiException(409, 'currency_mismatch', 'Registry price and wallet currencies do not match.');
+            }
+            if ($quote !== null && ($price !== $quote['amount'] || $currency !== $quote['currency'])) {
+                throw new ApiException(409, 'price_changed', 'The registration price changed. Request a new quote.');
             }
             if (Util::compareMoney($wallet['available_balance'], $price) < 0) {
                 throw new ApiException(402, 'insufficient_funds', 'Available balance is insufficient.', [
@@ -1151,23 +1162,7 @@ final class Ledger
     {
         $pdo->beginTransaction();
         try {
-            $stmt = $pdo->prepare('SELECT * FROM deposit_requests WHERE id = ? FOR UPDATE');
-            $stmt->execute([$depositId]);
-            $deposit = $stmt->fetch();
-            if ($deposit === false || $deposit['status'] !== 'pending') {
-                throw new RuntimeException('Pending deposit not found.');
-            }
-            $wallet = $pdo->prepare('SELECT * FROM wallets WHERE reseller_id = ? FOR UPDATE');
-            $wallet->execute([$deposit['reseller_id']]);
-            $row = $wallet->fetch();
-            if ($row === false || $row['currency'] !== $deposit['currency']) {
-                throw new RuntimeException('Deposit and wallet currencies do not match.');
-            }
-            $update = $pdo->prepare('UPDATE wallets SET available_balance = available_balance + ? WHERE reseller_id = ?');
-            $update->execute([$deposit['amount'], $deposit['reseller_id']]);
-            self::entry($pdo, $deposit['reseller_id'], null, $depositId, 'deposit', $deposit['amount'], '0.0000', $deposit['currency'], 'Approved deposit');
-            $approve = $pdo->prepare("UPDATE deposit_requests SET status = 'approved', decided_at = UTC_TIMESTAMP(6) WHERE id = ?");
-            $approve->execute([$depositId]);
+            $deposit = self::creditDeposit($pdo, $depositId, 'Approved deposit');
             $pdo->commit();
             return $deposit;
         } catch (Throwable $e) {
@@ -1176,6 +1171,56 @@ final class Ledger
             }
             throw $e;
         }
+    }
+
+    /** Credit a pending deposit inside the caller's transaction. */
+    public static function creditDeposit(PDO $pdo, string $depositId, string $description): array
+    {
+        $stmt = $pdo->prepare('SELECT * FROM deposit_requests WHERE id = ? FOR UPDATE');
+        $stmt->execute([$depositId]);
+        $deposit = $stmt->fetch();
+        if ($deposit === false || $deposit['status'] !== 'pending') {
+            throw new RuntimeException('Pending deposit not found.');
+        }
+        $wallet = $pdo->prepare('SELECT * FROM wallets WHERE reseller_id = ? FOR UPDATE');
+        $wallet->execute([$deposit['reseller_id']]);
+        $row = $wallet->fetch();
+        if ($row === false || $row['currency'] !== $deposit['currency']) {
+            throw new RuntimeException('Deposit and wallet currencies do not match.');
+        }
+        $update = $pdo->prepare('UPDATE wallets SET available_balance = available_balance + ? WHERE reseller_id = ?');
+        $update->execute([$deposit['amount'], $deposit['reseller_id']]);
+        self::entry($pdo, $deposit['reseller_id'], null, $depositId, 'deposit', $deposit['amount'], '0.0000', $deposit['currency'], $description);
+        $approve = $pdo->prepare("UPDATE deposit_requests SET status = 'approved', decided_at = UTC_TIMESTAMP(6) WHERE id = ?");
+        $approve->execute([$depositId]);
+        return $deposit;
+    }
+
+    /** Reserve, settle or release the original deposit amount inside the payment transaction. */
+    public static function refundDeposit(PDO $pdo, array $payment, string $phase): void
+    {
+        $amount = $payment['amount'];
+        [$kind, $available, $held] = match ($phase) {
+            'hold' => ['hold', '-' . $amount, $amount],
+            'succeeded' => ['adjustment', '0.0000', '-' . $amount],
+            'failed' => ['release', $amount, '-' . $amount],
+        };
+        $update = $pdo->prepare('UPDATE wallets SET available_balance = available_balance + ?, held_balance = held_balance + ?
+            WHERE reseller_id = ? AND currency = ? AND available_balance >= ? AND held_balance >= ?');
+        $update->execute([$available, $held, $payment['reseller_id'], $payment['currency'],
+            $phase === 'hold' ? $amount : '0.0000', $phase === 'hold' ? '0.0000' : $amount]);
+        if ($update->rowCount() !== 1) {
+            if ($phase === 'hold') {
+                throw new ApiException(409, 'insufficient_refund_balance', 'The original payment amount must be available in your wallet to refund it.');
+            }
+            throw new RuntimeException('Refund wallet reservation is missing.');
+        }
+        self::entry($pdo, $payment['reseller_id'], null, $payment['id'], $kind, $available, $held, $payment['currency'],
+            match ($phase) {
+                'hold' => 'Reserve for payment refund',
+                'succeeded' => 'Refund original payment',
+                'failed' => 'Release failed refund reservation',
+            });
     }
 
     public static function rejectDeposit(PDO $pdo, string $depositId): void
@@ -1189,7 +1234,7 @@ final class Ledger
         }
     }
 
-    private static function price(PDO $pdo, string $registryId, string $resellerId, string $command, array $params, string $walletCurrency): array
+    public static function price(PDO $pdo, string $registryId, string $resellerId, string $command, array $params, string $walletCurrency): array
     {
         $command = $command === 'domain.create_dnssec' ? 'domain.create' : $command;
         if (!CommandCatalog::requiresPrice($command) || ($command === 'domain.transfer' && ($params['op'] ?? '') !== 'request')) {

@@ -1,0 +1,9 @@
+{% extends 'layouts/app.twig' %}
+{% block page_actions %}<a class="btn btn-primary" href="/domains?register=#create-domain">Register domain</a>{% endblock %}
+{% block content %}
+<div class="card table-responsive"><table class="table card-table"><thead><tr><th>Domain</th><th>Price</th><th>Status</th><th>Created</th></tr></thead><tbody>
+{% for order in orders %}
+<tr><td><a href="/orders/{{ order.id }}">{{ order.domainname }}</a></td><td>{{ order.order_price }} {{ order.order_currency }}</td><td>{{ order.status|capitalize }}</td><td>{{ order.created_at }}</td></tr>
+{% else %}<tr><td colspan="4" class="text-center text-secondary">No registration orders yet.</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

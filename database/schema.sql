@@ -411,3 +411,33 @@ CREATE TABLE IF NOT EXISTS panel_auth_limits (
 ) ENGINE=InnoDB;
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('012_panel_accounts');
+
+ALTER TABLE panel_domain_operations
+    ADD COLUMN IF NOT EXISTS order_price DECIMAL(19,4) UNSIGNED NULL,
+    ADD COLUMN IF NOT EXISTS order_currency CHAR(3) CHARACTER SET ascii COLLATE ascii_bin NULL;
+
+CREATE TABLE IF NOT EXISTS wallet_payments (
+    id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    reseller_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    order_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    gateway VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    amount DECIMAL(19,4) UNSIGNED NOT NULL,
+    minor_units INT UNSIGNED NOT NULL,
+    currency CHAR(3) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    status ENUM('open', 'expired', 'paid', 'refund_pending', 'refunded', 'refund_failed') NOT NULL DEFAULT 'open',
+    provider_session VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    checkout_url VARCHAR(2048) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    provider_payment VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    refund_requested_at DATETIME(6) NULL,
+    provider_refund VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    UNIQUE KEY uq_payment_session (gateway, provider_session),
+    UNIQUE KEY uq_payment_provider_payment (gateway, provider_payment),
+    UNIQUE KEY uq_payment_provider_refund (gateway, provider_refund),
+    INDEX idx_payment_account (reseller_id, created_at),
+    INDEX idx_payment_order (order_id, created_at),
+    CONSTRAINT fk_payment_account FOREIGN KEY (reseller_id) REFERENCES resellers(id),
+    CONSTRAINT fk_payment_order FOREIGN KEY (order_id) REFERENCES panel_domain_operations(id)
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('013_wallet_payments');

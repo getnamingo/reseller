@@ -61,6 +61,16 @@ final class Domains
             ->execute([$row['status'], $nonce, $cipher, $row['id']]);
     }
 
+    private static function insertOperation(PDO $pdo, array $row): void
+    {
+        [$nonce, $cipher] = Crypto::encrypt(Util::json($row['data']), 'panel-domain:' . $row['id']);
+        $pdo->prepare('INSERT INTO panel_domain_operations
+            (id, batch_id, reseller_id, registry_id, domainname, request_hash, status, data_nonce, data_cipher)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$row['id'], $row['batch_id'], $row['reseller_id'], $row['registry_id'], $row['domainname'],
+                $row['request_hash'], $row['status'], $nonce, $cipher]);
+    }
+
     public static function submit(PDO $pdo, array $actor, array $input, string $ip, ?array $domain = null): string
     {
         $key = $input['key'] ?? null;
@@ -126,9 +136,7 @@ final class Domains
             $pdo->beginTransaction();
             try {
                 foreach ($prepared as $row) {
-                    [$nonce, $cipher] = Crypto::encrypt(Util::json($row['data']), 'panel-domain:' . $row['id']);
-                    $pdo->prepare('INSERT INTO panel_domain_operations (id, batch_id, reseller_id, registry_id, domainname, request_hash, status, data_nonce, data_cipher) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-                        ->execute([$row['id'], $key, $owner, $row['registry_id'], $row['domainname'], $hash, $row['status'], $nonce, $cipher]);
+                    self::insertOperation($pdo, $row);
                 }
                 $pdo->commit();
             } catch (\Throwable $e) { if ($pdo->inTransaction()) { $pdo->rollBack(); } throw $e; }
@@ -136,6 +144,113 @@ final class Domains
             foreach ($prepared as $row) { self::advance($pdo, $row, $actor); }
             return $key;
         });
+    }
+
+    public static function checkoutEnabled(array $actor): bool
+    {
+        return (int) $actor['role'] === 1 && Config::get('PLATFORM_MODE') === 'registrar';
+    }
+
+    public static function prepareOrder(PDO $pdo, array $actor, array $input): string
+    {
+        $id = DomainParams::text($input, 'key');
+        if (!Util::isUuid($id)) {
+            throw new ApiException(422, 'invalid_key', 'Reload the registration form before submitting.');
+        }
+        $name = Ownership::name(DomainParams::text($input, 'domains'), 'domain');
+        $owner = $actor['id'];
+        unset($input['csrf']);
+        $hash = hash('sha256', Util::canonicalJson($input));
+        return self::locked($pdo, $owner, static function () use ($pdo, $actor, $input, $id, $name, $owner, $hash): string {
+            $existing = PanelData::rows($pdo, 'SELECT reseller_id, request_hash, order_price FROM panel_domain_operations WHERE id = ?', [$id])[0] ?? null;
+            if ($existing !== null) {
+                if ($existing['reseller_id'] !== $owner || $existing['order_price'] === null || !hash_equals($existing['request_hash'], $hash)) {
+                    throw new ApiException(409, 'idempotency_conflict', 'Reload the form to start a new order.');
+                }
+                return $id;
+            }
+            $route = PanelData::checkRoutes($pdo, $owner, [$name])[0];
+            $registry = $route['registry_id'] ?? throw new ApiException(422, 'domain_unavailable', $route['reason']);
+            $profile = PanelData::rows($pdo, 'SELECT profile FROM registries WHERE id = ?', [$registry])[0]['profile'];
+            $years = DomainParams::years($input);
+            if ($years > 1 && in_array($profile, ['LV', 'NO'], true)) {
+                throw new ApiException(422, 'unsupported_period', 'This registry supports one-year registrations.');
+            }
+            $steps = DomainParams::plan($profile, 'create', $name, $input);
+            // A successful order schedules its info refresh as a separate operation.
+            array_pop($steps);
+            [$price, $currency] = Ledger::price($pdo, $registry, $owner, 'domain.create',
+                ['domainname' => $name, 'period' => $years], $actor['currency']);
+            if ($currency !== $actor['currency']) {
+                throw new ApiException(409, 'currency_mismatch', 'The domain price currency must match your wallet.');
+            }
+            self::throttle($pdo, $owner);
+            $check = Ledger::createJob($pdo, $owner, $registry, 'domain.check', 'order-check-' . $id, ['domains' => [$name]]);
+            $data = ['action' => 'create', 'steps' => $steps, 'message' => '', 'check' => $check['job_id'], 'years' => $years];
+            [$nonce, $cipher] = Crypto::encrypt(Util::json($data), 'panel-domain:' . $id);
+            $pdo->prepare("INSERT INTO panel_domain_operations
+                (id, batch_id, reseller_id, registry_id, domainname, request_hash, status, data_nonce, data_cipher, order_price, order_currency)
+                VALUES (?, ?, ?, ?, ?, ?, 'review', ?, ?, ?, ?)")
+                ->execute([$id, $id, $owner, $registry, $name, $hash, $nonce, $cipher, $price, $currency]);
+            return $id;
+        });
+    }
+
+    public static function order(PDO $pdo, string $owner, string $id, bool $lock = false): array
+    {
+        $row = PanelData::rows($pdo, 'SELECT o.* FROM panel_domain_operations o
+            WHERE o.id = ? AND o.reseller_id = ? AND o.order_price IS NOT NULL' . ($lock ? ' FOR UPDATE' : ''), [$id, $owner])[0] ?? null;
+        if ($row === null) {
+            throw new ApiException(404, 'order_not_found', 'Registration order was not found.');
+        }
+        return self::decode($row);
+    }
+
+    public static function orderAvailability(PDO $pdo, array $order): string
+    {
+        if (strtotime($order['created_at'] . ' UTC') < time() - 1200) {
+            return 'expired';
+        }
+        $check = Ledger::fetchJob($pdo, $order['data']['check'], $order['reseller_id']);
+        if ($check['status'] === 'succeeded') {
+            foreach ($check['result']['domains'] ?? [] as $domain) {
+                if (is_array($domain) && strtolower($domain['name'] ?? '') === $order['domainname']) {
+                    return in_array($domain['avail'] ?? null, [1, '1', true], true) ? 'available' : 'unavailable';
+                }
+            }
+            return 'unavailable';
+        }
+        return in_array($check['status'], ['queued', 'processing', 'pending'], true) ? 'checking' : 'unavailable';
+    }
+
+    public static function requireReviewable(PDO $pdo, array $order): void
+    {
+        if ($order['status'] !== 'review' || self::orderAvailability($pdo, $order) !== 'available') {
+            throw new ApiException(409, 'order_unavailable', 'The order is no longer payable. Check the order status or request a fresh quote.');
+        }
+
+        $params = ['domainname' => $order['domainname'], 'period' => $order['data']['years']];
+        Access::domains($pdo, $order['registry_id'], $order['reseller_id'], 'domain.create', $params);
+        [$price, $currency] = Ledger::price($pdo, $order['registry_id'], $order['reseller_id'], 'domain.create', $params, $order['order_currency']);
+        if ($price !== $order['order_price'] || $currency !== $order['order_currency']) {
+            throw new ApiException(409, 'price_changed', 'The registration price changed. Request a new quote.');
+        }
+    }
+
+    public static function payOrderFromWallet(PDO $pdo, string $owner, string $id): void
+    {
+        $order = self::order($pdo, $owner, $id);
+        if (in_array($order['status'], self::ACTIVE, true) || $order['status'] === 'succeeded') {
+            return;
+        }
+        self::requireReviewable($pdo, $order);
+        $start = $pdo->prepare("UPDATE panel_domain_operations o JOIN wallets w ON w.reseller_id = o.reseller_id
+            SET o.status = 'prepared' WHERE o.id = ? AND o.status = 'review' AND w.currency = o.order_currency
+                AND w.available_balance >= o.order_price");
+        $start->execute([$id]);
+        if ($start->rowCount() !== 1) {
+            throw new ApiException(409, 'wallet_checkout_unavailable', 'Check your wallet balance and current order status before continuing.');
+        }
     }
 
     private static function followup(PDO $pdo, string $owner, string $registry, string $name, array $step): bool
@@ -185,7 +300,13 @@ final class Domains
                         }
                     }
                     self::throttle($pdo, $actor['id']);
-                    $job = Ledger::createJob($pdo, $row['reseller_id'], $row['registry_id'], $step['command'], 'panel-domain-' . $row['id'] . '-' . $i, $step['params']);
+                    $quote = null;
+                    if (($row['order_price'] ?? null) !== null) {
+                        $quote = ['amount' => str_starts_with($step['command'], 'domain.create') ? $row['order_price'] : '0.0000',
+                            'currency' => $row['order_currency']];
+                    }
+                    $job = Ledger::createJob($pdo, $row['reseller_id'], $row['registry_id'], $step['command'],
+                        'panel-domain-' . $row['id'] . '-' . $i, $step['params'], $quote);
                     $step['job_uuid'] = $job['job_id'];
                     // Save immediately. A crash before this save still recovers the same ledger job by key.
                     self::save($pdo, $row);
@@ -225,8 +346,42 @@ final class Domains
         if (($row['data']['action'] ?? '') === 'delete' && ($row['data']['steps'][0]['status'] ?? '') === 'succeeded') {
             $row['status'] = 'succeeded';
         }
-        self::save($pdo, $row);
+        if (($row['order_price'] ?? null) !== null && $row['status'] === 'succeeded') {
+            self::completeOrderWithRefresh($pdo, $row);
+        } else {
+            self::save($pdo, $row);
+        }
         return $row;
+    }
+
+    private static function completeOrderWithRefresh(PDO $pdo, array $order): void
+    {
+        $id = Util::uuid();
+        $name = $order['domainname'];
+        $sync = [
+            'id' => $id,
+            'batch_id' => $id,
+            'reseller_id' => $order['reseller_id'],
+            'registry_id' => $order['registry_id'],
+            'domainname' => $name,
+            'request_hash' => hash('sha256', Util::json([['action' => 'sync'], $order['registry_id'], $name, $order['reseller_id']])),
+            'status' => 'prepared',
+            'data' => ['action' => 'sync', 'message' => '', 'steps' => [
+                ['command' => 'domain.info', 'params' => ['domainname' => $name], 'job_uuid' => null, 'status' => 'prepared'],
+            ]],
+        ];
+        $pdo->beginTransaction();
+        try {
+            // Commit the successful order and its durable follow-up together under the account lock.
+            self::save($pdo, $order);
+            self::insertOperation($pdo, $sync);
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
     }
 
     private static function throttle(PDO $pdo, string $actor): void
@@ -280,6 +435,20 @@ final class Domains
         if ($batch !== null) { $where .= ' AND batch_id = ?'; $args[] = $batch; }
         if ($domain !== null) { $where .= ' AND reseller_id = ? AND registry_id = ? AND domainname = ?'; array_push($args, $domain['reseller_id'], $domain['registry_id'], $domain['object_name']); }
         return array_map([self::class, 'decode'], PanelData::rows($pdo, 'SELECT * FROM panel_domain_operations WHERE ' . $where . ' ORDER BY created_at DESC, id DESC LIMIT 50', $args));
+    }
+
+    public static function needsInitialSync(array $operations): bool
+    {
+        if ($operations === []) { return true; }
+        $completedOrder = false;
+        foreach ($operations as $op) {
+            if (in_array($op['status'], self::ACTIVE, true)
+                || in_array('domain.info', array_column($op['data']['steps'], 'command'), true)) {
+                return false;
+            }
+            $completedOrder = $completedOrder || (($op['order_price'] ?? null) !== null && $op['status'] === 'succeeded');
+        }
+        return $completedOrder;
     }
 
     public static function info(array $operations): array
