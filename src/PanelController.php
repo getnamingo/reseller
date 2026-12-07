@@ -533,9 +533,11 @@ final class PanelController
                         $this->security->startTotp($this->user['id']);
                         break;
                     case 'totp-enable':
-                        $this->security->enableTotp($this->user, $input['totp'] ?? null, $ip);
-                        $_SESSION['flash'] = 'Your authenticator app is enabled.';
-                        break;
+                        $codes = $this->security->enableTotp($this->user, $input['totp'] ?? null, $ip);
+                        return $this->recoveryCodesPage($response, $codes);
+                    case 'totp-recovery-replace':
+                        $codes = $this->security->replaceRecoveryCodes($this->user, $ip);
+                        return $this->recoveryCodesPage($response, $codes);
                     case 'totp-disable':
                         $this->security->disableTotp($this->user, $ip);
                         $_SESSION['flash'] = 'Your authenticator app was removed.';
@@ -561,6 +563,18 @@ final class PanelController
             }
         }
         return $this->render($response, 'security.twig', $data + $this->security->settings($this->user));
+    }
+
+    private function recoveryCodesPage(ResponseInterface $response, #[\SensitiveParameter] array $codes): ResponseInterface
+    {
+        $text = "Namingo recovery codes\nAccount " . $this->user['username'] . "\nPanel " . rtrim(Config::required('PANEL_ORIGIN'), '/')
+            . "\n\nUse one code with your password if you cannot access your authenticator app.\nEach code works once.\n\n"
+            . implode("\n", $codes) . "\n";
+        return $this->render($response, 'recovery_codes.twig', [
+            'title' => 'Save your recovery codes',
+            'recovery_codes' => $codes,
+            'recovery_download' => base64_encode($text),
+        ]);
     }
 
     private function accountAccess(ServerRequestInterface $request, ResponseInterface $response, string $page, array $input, string $ip): ResponseInterface

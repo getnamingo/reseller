@@ -1,0 +1,18 @@
+{% extends 'layouts/app.twig' %}
+{% block content %}
+<section class="card" aria-label="Recovery codes">
+  <div class="card-body">
+    <p>Save these ten codes somewhere you can reach without your authenticator app. If you sign in with a password, you can use a recovery code in place of an authenticator code.</p>
+    <p class="text-secondary">Each code works once. This is the only time these codes are shown.</p>
+    <ul class="row row-cols-1 row-cols-sm-2 list-unstyled mb-0 g-2" aria-label="Single-use recovery codes">
+      {% for code in recovery_codes %}
+      <li><code class="text-body user-select-all">{{ code }}</code></li>
+      {% endfor %}
+    </ul>
+  </div>
+  <div class="card-footer btn-list">
+    <a class="btn btn-primary" href="data:text/plain;charset=utf-8;base64,{{ recovery_download }}" download="namingo-recovery-codes.txt">Download text file</a>
+    <a class="btn" href="/account/security">Done</a>
+  </div>
+</section>
+{% endblock %}

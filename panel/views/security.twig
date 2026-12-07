@@ -18,7 +18,7 @@
     <input type="hidden" name="action" value="confirm">
     <label class="form-label">Current password<input class="form-control" type="password" name="password" autocomplete="current-password" maxlength="1024" required></label>
     {% if totp_enabled %}
-    <label class="form-label">Authenticator code<input class="form-control" name="totp" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+    <label class="form-label">Authenticator or recovery code<input class="form-control" name="totp" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="32" required></label>
     {% endif %}
     <button class="btn btn-primary">Confirm identity</button>
   </form>
@@ -31,8 +31,14 @@
     <section class="card card-body h-100">
       <h2 class="card-title">Authenticator app</h2>
       {% if totp_enabled %}
-      <p>{{ passkeys ? 'An authenticator app is configured for password sign-in if you remove all your passkeys.' : 'Password sign-in requires a code from your authenticator app.' }}</p>
+      <p>{{ passkeys ? 'An authenticator app is configured for password sign-in if you remove all your passkeys.' : 'Password sign-in requires an authenticator or recovery code.' }}</p>
+      <p>{{ recovery_remaining }} unused recovery {{ recovery_remaining == 1 ? 'code' : 'codes' }}</p>
       {% if recent %}
+      <form method="post" action="/account/security" class="mb-3">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-outline-primary" name="action" value="totp-recovery-replace">Generate new recovery codes</button>
+        <div class="form-hint mt-2">Generating a new set invalidates all previous codes.</div>
+      </form>
       <form method="post" action="/account/security">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="btn btn-outline-danger" name="action" value="totp-disable">Remove authenticator app</button>

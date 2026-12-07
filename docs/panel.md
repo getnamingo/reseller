@@ -192,7 +192,14 @@ again to make security changes.
 
 - **Authenticator app** shows a QR code and a manual setup key for Google
   Authenticator or another TOTP app. Enter a current six-digit code to enable it.
-  Sign in with your password and a fresh code using **Use an authenticator code**.
+  Save the ten recovery codes shown after setup. You can also download them as a
+  text file. When signing in with a password, enter an authenticator code or
+  an unused recovery code under **Use an authenticator or recovery code**. Each
+  recovery code works once and is shown only when generated. To replace a lost
+  or depleted set, confirm your identity and select **Generate new recovery
+  codes**. This invalidates every previous code. Existing authenticator users
+  can use the same button to generate their first set. Passkey sign-in still
+  requires a passkey.
 - **Passkeys** lets you add named passkeys from supported devices and security keys.
   When the first passkey is saved, use **Sign in with a passkey**. Password sign-in
   is disabled for that account in the panel and the API. You can keep an

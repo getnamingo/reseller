@@ -92,6 +92,18 @@ function issuedCredential(Response $response): string
     return $match[1];
 }
 
+function recoveryCodes(Response $response): array
+{
+    check($response->getStatusCode() === 200 && $response->getHeaderLine('Cache-Control') === 'no-store', 'Recovery codes are shown in a private response');
+    $page = (string) $response->getBody();
+    preg_match_all('/<code[^>]*>([A-F0-9]{5}(?:-[A-F0-9]{5}){3})<\/code>/', $page, $matches);
+    $codes = $matches[1];
+    check(count(array_unique($codes)) === 10, 'The panel displays ten distinct recovery codes');
+    preg_match('/href="data:text\/plain;charset=utf-8;base64,([A-Za-z0-9+\/=]+)" download="namingo-recovery-codes.txt"/', $page, $download);
+    check(isset($download[1]) && str_contains(base64_decode($download[1], true), implode("\n", $codes)), 'The text download contains the displayed codes');
+    return $codes;
+}
+
 function webauthnValue(string $bytes): string
 {
     return rtrim(strtr(base64_encode($bytes), '+/', '-_'), '=');
@@ -163,6 +175,8 @@ try {
     $sessionAuth = Auth::authenticate($pdo, 'Bearer ' . $_SESSION['api_token'], panelSession: true);
     check($sessionAuth['api_scope'] === null, 'Normal panel tokens retain session access');
 
+    check(request('/account/security', ['action' => 'totp-recovery-replace'])->getStatusCode() === 409,
+        'Accounts without an authenticator cannot make recovery codes');
     check(request('/account/security', ['action' => 'totp-start'])->getStatusCode() === 303, 'Authenticated TOTP setup starts');
     $contents = (string) request('/account/security')->getBody();
     check(str_contains($contents, 'data:image/svg+xml;base64,') && str_contains($contents, 'Manual setup key'), 'TOTP QR and manual key render locally');
@@ -173,7 +187,12 @@ try {
     $now = time();
     $enrollmentCode = $totp->getCode($secret, $now);
     $nextCode = $totp->getCode($secret, $now + 30);
-    check(request('/account/security', ['action' => 'totp-enable', 'totp' => $enrollmentCode])->getStatusCode() === 303, 'A valid TOTP code enables the factor');
+    $recovery = recoveryCodes(request('/account/security', ['action' => 'totp-enable', 'totp' => $enrollmentCode]));
+    check(str_contains((string) request('/account/security')->getBody(), '10 unused recovery codes')
+        && !str_contains((string) request('/account/security')->getBody(), $recovery[0]), 'Later visits show only the number of unused codes');
+    $hashes = $pdo->query('SELECT code_hash FROM panel_totp_recovery_codes')->fetchAll(PDO::FETCH_COLUMN);
+    check(in_array(Crypto::hmac('totp-recovery:' . $owner . ':' . str_replace('-', '', $recovery[0])), $hashes, true)
+        && !in_array($recovery[0], $hashes, true), 'Recovery codes are stored as account-bound hashes');
     check(!isset($_SESSION['totp_setup']) && PanelSecurity::hasTotp($pdo, $owner), 'Enrollment secret leaves the session');
     denied('unauthorized', fn () => Auth::authenticate($pdo, 'Bearer ' . $apiLogin['access_token']));
     check(Auth::authenticate($pdo, 'Bearer ' . $reportToken)['token_id'] === $reportAuth['token_id'],
@@ -188,6 +207,19 @@ try {
     check(request('/login', ['username' => 'test-customer', 'password' => $password, 'totp' => $nextCode])->getStatusCode() === 303,
         'Password and fresh TOTP code sign in');
     denied('invalid_totp', fn () => Auth::login($pdo, 'test-customer', $password, '192.0.2.6', $nextCode));
+    check(request('/logout', [])->getStatusCode() === 303, 'Sign out to use emergency recovery');
+    denied('invalid_credentials', fn () => Auth::login($pdo, 'test-customer', 'wrong', '192.0.2.6', $recovery[0]));
+    check(request('/login', ['username' => 'test-customer', 'password' => $password, 'totp' => strtolower($recovery[0])])->getStatusCode() === 303,
+        'A recovery code replaces the authenticator code after password verification');
+    denied('invalid_totp', fn () => Auth::login($pdo, 'test-customer', $password, '192.0.2.6', $recovery[0]));
+    check(str_contains((string) request('/account/security')->getBody(), '9 unused recovery codes'), 'Using one code leaves nine');
+    $_SESSION['identity_confirmed_at'] = time() - 600;
+    check(request('/account/security', ['action' => 'totp-recovery-replace'])->getStatusCode() === 403, 'Reissuing codes requires recent identity confirmation');
+    check(request('/account/security', ['action' => 'confirm', 'password' => $password, 'totp' => $recovery[1]])->getStatusCode() === 303,
+        'A recovery code can confirm the signed-in account');
+    check(request('/account/security', ['action' => 'totp-recovery-replace'], false)->getStatusCode() === 403, 'Reissuing codes requires CSRF');
+    $replacement = recoveryCodes(request('/account/security', ['action' => 'totp-recovery-replace']));
+    denied('invalid_totp', fn () => Auth::login($pdo, 'test-customer', $password, '192.0.2.6', $recovery[2]));
     $enroll = json_decode((string) request('/account/security/passkey/options', [])->getBody(), true)['publicKey'];
     check($enroll['authenticatorSelection']['residentKey'] === 'required' && $enroll['authenticatorSelection']['userVerification'] === 'required',
         'Enrollment options require a discoverable credential with user verification');
@@ -214,6 +246,9 @@ try {
     check(Auth::authenticate($pdo, 'Bearer ' . $reportToken)['token_id'] === $reportAuth['token_id'],
         'Enabling a passkey leaves dedicated credentials active');
     denied('passkey_required', fn () => Auth::login($pdo, 'test-customer', $password, '192.0.2.6', $totp->getCode($secret, time() + 30)));
+    denied('passkey_required', fn () => Auth::login($pdo, 'test-customer', $password, '192.0.2.6', $replacement[0]));
+    check((int) $pdo->query('SELECT COUNT(*) FROM panel_totp_recovery_codes')->fetchColumn() === 10,
+        'Passkey-only sign-in cannot consume a recovery code');
     check(request('/logout', [])->getStatusCode() === 303, 'Sign out after enrolling a passkey');
 
     $assertionOptions = json_decode((string) request('/login/passkey/options', [])->getBody(), true)['publicKey'];
@@ -269,6 +304,21 @@ try {
     check(!PanelSecurity::hasPasskeys($pdo, $owner) && !PanelSecurity::hasTotp($pdo, $owner)
         && Auth::login($pdo, 'test-customer', $recoveryPassword, '192.0.2.8')['reseller_uuid'] === $owner,
         'Operator recovery resets authenticators and requires the new password');
+    check((int) $pdo->query('SELECT COUNT(*) FROM panel_totp_recovery_codes')->fetchColumn() === 0, 'Removing the TOTP factor removes its codes');
+
+    // Simulate the schema before recovery codes with a pre-existing authenticator and a prior migration marker.
+    $pdo->exec('DROP TABLE panel_totp_recovery_codes');
+    $pdo->exec("DELETE FROM schema_migrations WHERE version = '016_totp_recovery_codes'");
+    [$nonce, $cipher] = Crypto::encrypt($secret, 'panel-totp:' . $admin);
+    $pdo->prepare('INSERT INTO panel_totp (reseller_id, secret_nonce, secret_cipher, last_step) VALUES (?, ?, ?, 0)')
+        ->execute([$admin, $nonce, $cipher]);
+    $pdo->exec($schema);
+    $pdo->exec($schema);
+    check(str_contains((string) request('/account/security')->getBody(), '0 unused recovery codes'), 'Upgrading preserves an existing authenticator without codes');
+    recoveryCodes(request('/account/security', ['action' => 'totp-recovery-replace']));
+    check(request('/account/security', ['action' => 'totp-disable'])->getStatusCode() === 303
+        && (int) $pdo->query('SELECT COUNT(*) FROM panel_totp_recovery_codes')->fetchColumn() === 0,
+        'An upgraded account can create codes, and disabling its authenticator clears them');
     echo "PASS: $checks authenticator assertions\n";
 } finally {
     $pdo = null;

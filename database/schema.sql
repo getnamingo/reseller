@@ -495,3 +495,13 @@ ALTER TABLE auth_tokens
     ADD COLUMN IF NOT EXISTS api_scope ENUM('read', 'full') NULL;
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('015_panel_mfa');
+
+
+CREATE TABLE IF NOT EXISTS panel_totp_recovery_codes (
+    reseller_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    code_hash BINARY(32) NOT NULL,
+    PRIMARY KEY (reseller_id, code_hash),
+    CONSTRAINT fk_totp_recovery_factor FOREIGN KEY (reseller_id) REFERENCES panel_totp(reseller_id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('016_totp_recovery_codes');

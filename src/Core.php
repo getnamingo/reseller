@@ -442,7 +442,7 @@ final class Auth
                 if (PanelSecurity::hasPasskeys($pdo, $user['id'])) {
                     throw new ApiException(401, 'passkey_required', 'Use your passkey to sign in to this account.');
                 }
-                $factorValid = PanelSecurity::verifyPasswordFactor($pdo, $user['id'], $totp);
+                $factorValid = PanelSecurity::verifyPasswordFactor($pdo, $user['id'], $totp, $ip);
             }
             if (!$valid || !$active || $locked || !$factorValid || ($reauthAccount !== null && $reauthAccount !== $user['id'])) {
                 if ($user !== false) {
@@ -460,7 +460,7 @@ final class Auth
                 $pdo->commit();
                 Audit::record($pdo, $user['id'] ?? null, 'auth.login_failed', 'reseller', $user['id'] ?? null, $ip);
                 if (!$factorValid) {
-                    throw new ApiException(401, 'invalid_totp', 'Enter a fresh code from your authenticator app.');
+                    throw new ApiException(401, 'invalid_totp', 'Enter a fresh authenticator code or an unused recovery code.');
                 }
                 throw new ApiException(401, 'invalid_credentials', 'Invalid username or password.');
             }

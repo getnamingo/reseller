@@ -8,8 +8,8 @@
     <label class="form-label mb-3">Username<input class="form-control" name="username" autocomplete="username" value="{{ login_username|default('') }}" maxlength="64" required autofocus></label>
     <label class="form-label mb-3">Password<input class="form-control" type="password" name="password" autocomplete="current-password" maxlength="1024" required></label>
     <details class="mb-3"{% if show_totp %} open{% endif %}>
-      <summary>Use an authenticator code</summary>
-      <label class="form-label mt-2">Authenticator code<input class="form-control" name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></label>
+      <summary>Use an authenticator or recovery code</summary>
+      <label class="form-label mt-2">Authenticator or recovery code<input class="form-control" name="totp" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="32"></label>
     </details>
     <button class="btn btn-primary w-100">Sign in</button>
   </form>

@@ -82,8 +82,8 @@ An exposed command can still be unsupported by a particular registry protocol—
 ## API use
 
 Accounts without additional sign-in methods use username and password. If an
-authenticator app is enabled, include its current six-digit code as a string
-in the `totp` field. Each code can be accepted once. If any passkey is enabled,
+authenticator app is enabled, include its current six-digit code or a single-use
+recovery code as a string in the `totp` field. If any passkey is enabled,
 password exchange is disabled for that account.
 
 Scheduled jobs can use a named bearer credential created from **Account →
