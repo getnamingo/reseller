@@ -48,7 +48,7 @@ if [[ ${1:-} == scenario ]]; then
   }
   chown() { :; }
   setfacl() { :; }
-  setup_invoicing() { printf 'invoicing setup\n' >>"$work/log"; }
+  setup_scheduled_jobs() { printf 'scheduled jobs setup\n' >>"$work/log"; }
   check_ready() {
     printf 'ready\n' >>"$work/log"
     [[ $scenario != ready-failure ]]
@@ -64,6 +64,8 @@ checks=0
 check() { "$@" || { printf 'FAIL: %s\n' "$*" >&2; exit 1; }; checks=$((checks + 1)); }
 check bash -n "$root/deploy/upgrade.sh"
 check bash "$root/deploy/upgrade.sh" --help
+check grep -Fq '/etc/cron.d/namingo-reseller-renewals' "$root/deploy/upgrade.sh"
+check grep -Fq '/etc/logrotate.d/namingo-reseller-renewals' "$root/deploy/upgrade.sh"
 for scenario in success configured-mode migrate-failure ready-failure dump-failure; do
   dir=$work/$scenario
   mkdir "$dir"
@@ -102,7 +104,7 @@ for scenario in success configured-mode migrate-failure ready-failure dump-failu
     check test ! -e "$dir/app/old-code"
     check test "$(gzip -dc "$dir/backup/database.sql.gz")" = 'database snapshot'
     check grep -q '^db .*REVOKE CREATE' "$dir/log"
-    check grep -q '^invoicing setup$' "$dir/log"
+    check grep -q '^scheduled jobs setup$' "$dir/log"
     # Privileges must be revoked before any restart.
     if [[ $scenario == migrate-failure ]]; then
       if grep -q '^service start' "$dir/log"; then echo 'Services restarted after failed migration' >&2; exit 1; fi

@@ -115,7 +115,11 @@ final class EppWorker
             if ($current->fetchColumn() !== 'processing') {
                 return ['ok' => true, 'status' => 'unchanged', 'job_uuid' => $jobId];
             }
-            $raw = self::withConnection($profile, $config, static function ($epp) use ($job, $request, &$commandAttempted) {
+            $raw = self::withConnection($profile, $config, static function ($epp) use ($pdo, $job, $request, &$commandAttempted) {
+                if (isset($request['renewal_expiry'])) {
+                    $name = $request['params']['domainname'];
+                    DomainRenewals::confirmDispatchExpiry($pdo, $job, $name, $request['renewal_expiry'], $epp->domainInfo(['domainname' => $name]));
+                }
                 $method = CommandCatalog::method($job['command']);
                 $commandAttempted = true;
                 return $job['command'] === 'domain.restore_report' ? Rgp::report($epp, $request['params'])

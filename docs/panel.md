@@ -14,6 +14,7 @@ In this guide:
 - [Authenticator apps and passkeys](#authenticator-apps-and-passkeys)
 - [Reseller account and access](#reseller-account-and-access)
 - [Stripe payments and domain orders](#stripe-payments-and-domain-orders)
+- [Expiry reminders and automatic renewal](#expiry-reminders-and-automatic-renewal)
 - [Deposit and job administration](#deposit-and-job-administration)
 - [Managing registries, TLDs and permissions](#managing-registries-tlds-and-permissions)
 - [Managing resellers](#managing-resellers)
@@ -290,6 +291,35 @@ uncertain submissions require operator reconciliation.
 The regression test is `php tests/payments.php` with the documented `TEST_MYSQL_*`
 settings. It uses a mocked Stripe API and the SDK's real webhook verification.
 
+### Expiry reminders and automatic renewal
+
+The hourly renewal job refreshes expiry dates for managed domains through the
+registry. With `PANEL_MAIL_FROM` and the existing `SMTP_*` settings configured,
+it sends reminders to the account email about 30 and 7 days before expiry,
+plus an expiration notice if the domain remains unrenewed after its expiry
+date. The job sends one notice per window and expiry date. Imported domains
+enter the schedule after a successful registry sync confirms their expiry.
+
+In either mode, set **Account → Automatic domain renewal** to **On** to renew
+eligible domains for one year from wallet credit during the final seven days
+before expiry. It starts off for all accounts. Registrar customers can choose
+**On**, **Off**, or **Follow my account default** under **Renew domain** for
+each managed domain. Resellers use their account-wide setting.
+
+Namingo rechecks the registry expiry before submitting a paid renewal and
+uses the existing wallet hold and EPP job workflow. If credit is insufficient,
+Namingo emails the account and retries daily while the domain remains eligible.
+A definitive rejection releases the hold and requires manual action. Pending
+or uncertain jobs retain their holds for reconciliation. Successful and failed
+automatic renewals appear in **Jobs** and are reported to the account email.
+The existing invoicing behavior follows the platform mode.
+
+The standard installer and upgrader install the hourly job. For a manual
+installation, schedule `php bin/renewals.php` using the existing API service
+account. The default installation logs activity to
+`/var/log/namingo-renewals.log`. Run `php tests/renewals.php` with the documented
+test database settings to exercise the notification and renewal flows.
+
 ### Deposit and job administration
 
 **Administration → Deposits** and **Jobs** focus on their paginated tables, with no
@@ -527,7 +557,7 @@ Use **Request transfer** beside the header. Enter up to 50 ASCII/punycode domain
 
 Pending incoming transfers offer **Refresh** and **Cancel**. Pending outgoing transfers offer **Refresh**, **Approve** and **Reject**. A confirmation modal accepts any additional parameters required by the registry. Decisions are checked against the transfer's direction, account and latest operation; queued, uncertain and terminal decisions do not offer another write. LT exposes requests only. Results retain links to the underlying jobs, and bulk failures are shown separately for each domain.
 
-The reseller Jobs page defaults to **Your requests**, with a **Source** filter for **Automatic transfer checks** or **All jobs**. The dashboard also excludes these scheduled checks. Admin history retains every job with a Source label, and individual automatic job details explain that they are read-only queries. Registry errors stay recorded as rejected rather than being converted to successful transfers. A negative transfer query can mean there is no transfer to query, but authentication, connectivity or registry-policy errors must still be investigated in the job response. No EPP code means this list alone cannot establish the registry's reason. Existing history is retained and can be retrieved through the filter or API.
+The reseller Jobs page defaults to **Your requests**, with a **Source** filter for **Background checks** or **All jobs**. The dashboard also excludes these scheduled checks. Admin history retains every job with a Source label, and individual automatic job details explain that they are read-only queries. Registry errors stay recorded as rejected rather than being converted to successful transfers. A negative transfer query can mean there is no transfer to query, but authentication, connectivity or registry-policy errors must still be investigated in the job response. No EPP code means this list alone cannot establish the registry's reason. Existing history is retained and can be retrieved through the filter or API.
 
 The API service discovers external outgoing requests by scheduling read-only `domain.transfer` queries for idle, active managed domains, up to eight every five seconds. Each domain is checked at most once per `API_TRANSFER_CHECK_SECONDS` (default 900; minimum 60). Checks require active account/registry/TLD access and a profile that can query transfers. Profiles needing extra query parameters must be queried through their native API or panel form. This does not consume the registry's shared poll queue. Registry `acID`, `reID`, domain and request date identify outgoing transfers; discovery cannot list domains outside the local ownership inventory or requests the registry does not expose. Confirmed transfers out release local ownership. New request dates create separate history entries.
 

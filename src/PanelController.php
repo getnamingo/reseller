@@ -130,6 +130,11 @@ final class PanelController
             if ($this->user === null) {
                 return $this->redirect($response, '/login');
             }
+            if ($path === '/account' && $method === 'POST') {
+                DomainRenewals::setAccountPreference($this->pdo, $this->user, $input['auto_renew'] ?? null, $ip);
+                $_SESSION['flash'] = 'Automatic renewal preference saved.';
+                return $this->redirect($response, '/account');
+            }
             if ($path === '/account/security') {
                 return $this->securityPage($response, $method, $input, $ip);
             }
@@ -807,6 +812,14 @@ final class PanelController
                 }
                 return $this->redirect($response, '/orders/' . Domains::prepareOrder($this->pdo, $actor, $input));
             }
+            if ($domain !== null && ($input['action'] ?? null) === 'auto-renew') {
+                if (!$retail) {
+                    throw new ApiException(403, 'auto_renewal_unavailable', 'Per-domain auto-renewal is available to registrar customers.');
+                }
+                DomainRenewals::setDomainPreference($this->pdo, $this->user, $domain, $input['auto_renew'] ?? null, $ip);
+                $_SESSION['flash'] = 'Automatic renewal preference saved.';
+                return $this->redirect($response, $url . '#renew');
+            }
             if ($retail && $domain !== null && ($input['action'] ?? null) === 'renew') {
                 return $this->redirect($response, '/orders/' . Domains::prepareOrder($this->pdo, $actor, $input, $domain));
             }
@@ -843,7 +856,8 @@ final class PanelController
             foreach ($info['contact'] ?? [] as $contact) {
                 if (is_array($contact) && isset($contact['type'], $contact['id'])) { $contacts[$contact['type']] = $contact['id']; }
             }
-            $data += ['renewal_limit' => Domains::renewalLimit($info['exDate'] ?? null, null, $domain['profile']), 'domain' => $domain, 'info' => $info, 'contact_ids' => $contacts, 'hosts' => array_values($info['ns'] ?? []),
+            $expiry = Domains::expiry($domain, $info);
+            $data += ['expiry' => $expiry, 'renewal_limit' => Domains::renewalLimit($expiry, null, $domain['profile']), 'domain' => $domain, 'info' => $info, 'contact_ids' => $contacts, 'hosts' => array_values($info['ns'] ?? []),
                 'title' => 'Manage ' . $domain['object_name']];
             $data['title'] = 'Manage ' . $domain['object_name'];
             if ($domain['reseller_id'] === $this->user['id'] && DnsZones::usesRegistrarDns($domain, $info)) {
@@ -987,7 +1001,7 @@ final class PanelController
         switch ($path) {
             case '/':
                 $data += ['title' => 'Dashboard', 'jobs' => PanelData::rows($this->pdo,
-                    "SELECT j.id, j.command, j.status, j.price, j.currency, j.created_at FROM epp_jobs j WHERE j.reseller_id = ? AND NOT " . Transfers::DISCOVERY_SQL . " ORDER BY j.created_at DESC LIMIT 10", [$id]),
+                    "SELECT j.id, j.command, j.status, j.price, j.currency, j.created_at FROM epp_jobs j WHERE j.reseller_id = ? AND NOT " . SelfService::BACKGROUND_JOB_SQL . " ORDER BY j.created_at DESC LIMIT 10", [$id]),
                     'counts' => PanelData::rows($this->pdo, 'SELECT object_type, COUNT(*) AS total FROM object_ownership WHERE reseller_id = ? AND active = 1 GROUP BY object_type', [$id])];
                 return $this->render($response, 'dashboard.twig', $data);
             case '/jobs':
@@ -999,7 +1013,7 @@ final class PanelController
                     'statuses' => ['queued', 'processing', 'succeeded', 'rejected', 'unknown', 'pending']]);
             case '/account':
                 return $this->render($response, 'account.twig', $data + ['title' => $this->labels['account'],
-                    'account' => PanelData::rows($this->pdo, 'SELECT id, username, display_name, company, email, phone, address, country_code, company_number, vat_number, billing_email, billing_city, billing_postcode, invoice_tax_mode, invoice_vat_rate, invoice_tax_note, role, status, currency, created_at FROM resellers WHERE id = ?', [$id])[0] ?? [],
+                    'account' => PanelData::rows($this->pdo, 'SELECT id, username, display_name, company, email, phone, address, country_code, company_number, vat_number, billing_email, billing_city, billing_postcode, invoice_tax_mode, invoice_vat_rate, invoice_tax_note, auto_renew_domains, role, status, currency, created_at FROM resellers WHERE id = ?', [$id])[0] ?? [],
                     'access' => PanelData::access($this->pdo, $id),
                     'access_columns' => ['registry' => 'Registry', 'registry_id' => 'UUID', 'profile' => 'Profile', 'registry_enabled' => 'Registry enabled', 'access_enabled' => 'Access enabled',
                         'tld' => 'TLD', 'tld_enabled' => 'TLD enabled', 'permitted' => 'TLD permitted']]);
@@ -1085,7 +1099,7 @@ final class PanelController
             'prices' => ['', []],
             'deposits' => ['SELECT d.id, r.username, d.amount, d.currency, d.status, d.client_reference, d.created_at, d.decided_at FROM deposit_requests d JOIN resellers r ON r.id = d.reseller_id ORDER BY d.created_at DESC, d.id DESC',
                 ['id' => 'UUID', 'username' => $this->labels['account_role'], 'amount' => 'Amount', 'currency' => 'Currency', 'status' => 'Status', 'client_reference' => 'Reference', 'created_at' => 'Date', 'decided_at' => 'Decided']],
-            'jobs' => ["SELECT CASE WHEN " . Transfers::DISCOVERY_SQL . " THEN 'Automatic transfer check' ELSE 'Customer request' END AS source, j.id AS admin_job_id, r.username, g.name AS registry, j.command, j.status, j.price, j.currency, j.created_at FROM epp_jobs j JOIN resellers r ON r.id = j.reseller_id JOIN registries g ON g.id = j.registry_id ORDER BY j.created_at DESC, j.id DESC",
+            'jobs' => ["SELECT CASE WHEN " . Transfers::DISCOVERY_SQL . " THEN 'Automatic transfer check' WHEN " . DomainRenewals::EXPIRY_REFRESH_SQL . " THEN 'Automatic expiry refresh' ELSE 'Customer request' END AS source, j.id AS admin_job_id, r.username, g.name AS registry, j.command, j.status, j.price, j.currency, j.created_at FROM epp_jobs j JOIN resellers r ON r.id = j.reseller_id JOIN registries g ON g.id = j.registry_id ORDER BY j.created_at DESC, j.id DESC",
                 ['admin_job_id' => 'UUID / details', 'source' => 'Source', 'username' => $this->labels['account_role'], 'registry' => 'Registry', 'command' => 'Command', 'status' => 'Status', 'price' => 'Price', 'currency' => 'Currency', 'created_at' => 'Date']],
             'ownership' => ['SELECT registry_id, reseller_id, object_type, object_name, active, domain_state, job_id FROM object_ownership ORDER BY registry_id, object_type, object_name',
                 ['registry_id' => 'Registry UUID', 'reseller_id' => $this->labels['account_uuid'], 'object_type' => 'Type', 'object_name' => 'Object', 'active' => 'Ownership confirmed', 'domain_state' => 'Domain state', 'job_id' => 'Pending job']],

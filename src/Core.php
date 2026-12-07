@@ -877,6 +877,9 @@ final class Ownership
         } elseif ($status === 'succeeded' && in_array($job['command'], ['domain.restore', 'domain.restore_report'], true)) {
             $pdo->prepare("UPDATE object_ownership SET domain_state = 'active', next_check_at = NULL WHERE job_id = ?")->execute([$job['id']]);
         }
+        if ($status === 'succeeded') {
+            DomainRenewals::observeExpiry($pdo, $job, $result);
+        }
         $update = $pdo->prepare('UPDATE object_ownership SET active = 1, job_id = NULL WHERE job_id = ?');
         $update->execute([$job['id']]);
         if ($status === 'succeeded' && $job['command'] === 'contact.create' && isset($result['id'])) {
@@ -911,6 +914,9 @@ final class Ledger
         }
 
         $request = ['registry_uuid' => $registryId, 'command' => $command, 'params' => $params];
+        if (isset($quote['renewal_expiry'])) {
+            $request['renewal_expiry'] = $quote['renewal_expiry'];
+        }
         $requestJson = Util::canonicalJson($request);
         $requestHash = Crypto::hmac($requestJson);
 
@@ -943,6 +949,9 @@ final class Ledger
             Access::domains($pdo, $registryId, $resellerId, $command, $params);
             $jobId = Util::uuid();
             $parentJob = Ownership::authorize($pdo, $registryId, $resellerId, $command, $params, $profile, $jobId, true);
+            if (isset($request['renewal_expiry'])) {
+                DomainRenewals::requireAutomaticTarget($pdo, $resellerId, $registryId, $params['domainname'], $request['renewal_expiry']);
+            }
             $effective = $params;
             if ($parentJob !== null && $command === 'domain.transfer') {
                 $parent = $pdo->prepare('SELECT * FROM epp_jobs WHERE id = ? AND reseller_id = ? AND registry_id = ?');
@@ -962,7 +971,7 @@ final class Ledger
                 throw new ApiException(409, 'currency_mismatch', 'Registry price and wallet currencies do not match.');
             }
             if ($quote !== null && ($price !== $quote['amount'] || $currency !== $quote['currency'])) {
-                throw new ApiException(409, 'price_changed', 'The registration price changed. Request a new quote.');
+                throw new ApiException(409, 'price_changed', 'The domain price changed. Request a new quote.');
             }
             if (Util::compareMoney($wallet['available_balance'], $price) < 0) {
                 throw new ApiException(402, 'insufficient_funds', 'Available balance is insufficient.', [
@@ -1003,6 +1012,9 @@ final class Ledger
                     throw new ApiException(402, 'insufficient_funds', 'Available balance is insufficient.');
                 }
                 self::entry($pdo, $resellerId, $jobId, null, 'hold', '-' . $price, $price, $currency, 'Reserve for ' . $command);
+            }
+            if (isset($request['renewal_expiry'])) {
+                DomainRenewals::linkJob($pdo, $resellerId, $registryId, $params['domainname'], $request['renewal_expiry'], $jobId);
             }
             if ($command === 'domain.transfer') { Transfers::queued($pdo, $jobId, $resellerId, $registryId, $params); }
             $pdo->commit();

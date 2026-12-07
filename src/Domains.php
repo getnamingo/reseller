@@ -28,7 +28,7 @@ final class Domains
 
     public static function owned(PDO $pdo, array $actor, string $registry, string $name): array
     {
-        $sql = "SELECT o.*, r.name AS registry, r.profile, u.username FROM object_ownership o
+        $sql = "SELECT o.*, r.name AS registry, r.profile, u.username, u.auto_renew_domains FROM object_ownership o
             JOIN registries r ON r.id = o.registry_id JOIN resellers u ON u.id = o.reseller_id
             WHERE o.object_type = 'domain' AND o.registry_id = ? AND o.object_name = ?";
         $args = [$registry, Ownership::name($name, 'domain')];
@@ -96,7 +96,7 @@ final class Domains
                 DomainParams::authorizeStatusChange((int) $actor['role'], DomainParams::text($input, 'status'));
             }
             if ($action === 'renew' && $domain !== null) {
-                self::renewalExpiry(self::operations($pdo, $actor, null, $domain), $domain['profile'], DomainParams::years($input));
+                self::renewalExpiry($domain, self::operations($pdo, $actor, null, $domain), $domain['profile'], DomainParams::years($input));
             }
             if (str_starts_with($action, 'transfer-') && $domain !== null) {
                 Transfers::authorizeAction($pdo, $actor, $domain, $input, substr($action, 9));
@@ -225,9 +225,7 @@ final class Domains
         Access::domains($pdo, $registry, $owner, $step['command'], $params);
         Ownership::validateOperation($profile, $step['command'], $params);
 
-        $busy = PanelData::rows($pdo, "SELECT id FROM panel_domain_operations WHERE reseller_id = ? AND registry_id = ? AND domainname = ?
-            AND status IN ('checkout','prepared','queued','processing','pending','unknown') LIMIT 1", [$owner, $registry, $name]);
-        if ($busy !== []) {
+        if (self::hasActiveOperation($pdo, $owner, $registry, $name)) {
             throw new ApiException(409, 'domain_busy', 'An existing checkout or operation for this domain must finish first.');
         }
         if ($action === 'create') {
@@ -246,7 +244,7 @@ final class Domains
             throw new ApiException(409, 'renewal_unavailable', 'This domain cannot be renewed in its current state.');
         }
         $operations = self::operations($pdo, $actor, null, $domain);
-        $expiry = self::renewalExpiry($operations, $profile, $params['regperiod']);
+        $expiry = self::renewalExpiry($domain, $operations, $profile, $params['regperiod']);
         foreach ($operations as $operation) {
             if ($operation['status'] === 'succeeded' && ($operation['data']['expiry'] ?? null) === $expiry) {
                 throw new ApiException(409, 'expiry_unavailable', 'Sync the domain to retrieve its updated expiry date before renewing again.');
@@ -255,9 +253,15 @@ final class Domains
         return $expiry;
     }
 
-    private static function renewalExpiry(array $operations, string $profile, int $years): string
+    public static function hasActiveOperation(PDO $pdo, string $owner, string $registry, string $name): bool
     {
-        $expiry = self::info($operations)['exDate'] ?? null;
+        return PanelData::rows($pdo, "SELECT id FROM panel_domain_operations WHERE reseller_id = ? AND registry_id = ? AND domainname = ?
+            AND status IN ('checkout','prepared','queued','processing','pending','unknown') LIMIT 1", [$owner, $registry, $name]) !== [];
+    }
+
+    private static function renewalExpiry(array $domain, array $operations, string $profile, int $years): string
+    {
+        $expiry = self::expiry($domain, self::info($operations));
         $limit = self::renewalLimit($expiry, null, $profile);
         if ($limit === null) {
             throw new ApiException(422, 'expiry_unavailable', 'Sync the domain to retrieve its expiry date before renewing.');
@@ -576,6 +580,14 @@ final class Domains
         return [];
     }
 
+    public static function expiry(array $domain, array $info): ?string
+    {
+        if (($domain['expiry_checked_at'] ?? null) !== null) {
+            return $domain['domain_expires_on'];
+        }
+        return is_string($info['exDate'] ?? null) ? $info['exDate'] : null;
+    }
+
     /** Whole years that fit before the ten-year horizon; null means an unknown expiry. */
     public static function renewalLimit(mixed $expiry, ?\DateTimeImmutable $now = null, string $profile = 'generic'): ?int
     {
@@ -622,7 +634,7 @@ final class Domains
         foreach ($rows as &$row) {
             $info = $snapshots[$row['reseller_id'] . ':' . $row['registry_id'] . ':' . $row['object_name']] ?? [];
             $row['registered_at'] = is_string($info['crDate'] ?? null) ? $info['crDate'] : null;
-            $row['expires_at'] = is_string($info['exDate'] ?? null) ? $info['exDate'] : null;
+            $row['expires_at'] = self::expiry($row, $info);
             $row['registry_statuses'] = array_values(array_filter(is_array($info['status'] ?? null) ? $info['status'] : [], 'is_string'));
         }
         unset($row);

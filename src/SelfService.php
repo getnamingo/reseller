@@ -23,6 +23,8 @@ use PDO;
 
 final class SelfService
 {
+    public const BACKGROUND_JOB_SQL = '(' . Transfers::DISCOVERY_SQL . ' OR ' . DomainRenewals::EXPIRY_REFRESH_SQL . ')';
+
     public static function listing(PDO $pdo, string $reseller, string $resource, array $query = []): array
     {
         $limit = self::integer($query, 'limit', 50, 1, 100);
@@ -34,7 +36,7 @@ final class SelfService
         $filters = $registry === '' ? [] : ['registry_uuid' => strtolower($registry)];
         $params = [$reseller];
         if ($resource === 'jobs') {
-            $discovery = Transfers::DISCOVERY_SQL;
+            $discovery = self::BACKGROUND_JOB_SQL;
             $source = self::text($query, 'source');
             if (!in_array($source, ['', 'all', 'requested', 'automatic'], true)) {
                 throw new ApiException(422, 'invalid_filter', 'Invalid job source filter.');
