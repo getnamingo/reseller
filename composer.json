@@ -19,6 +19,7 @@
         "brick/math": "^0.9.3",
         "dragonofmercy/phppdf": "^1.12",
         "guzzlehttp/guzzle": "^7.9",
+        "ibericode/vat": "^2.2",
         "league/iso3166": "^4.7",
         "namingo/plexdns": "^1.1.2",
         "nyholm/psr7": "^1.8.2",

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "119c941fd128b6c302b3884cc37fd6b2",
+    "content-hash": "3a25e48068c0b71d8bfb96a664f60405",
     "packages": [
         {
             "name": "argora/tabler-assets",
@@ -984,6 +984,61 @@
             ],
             "time": "2026-11-21T23:48:40+00:00",
             "published-time": "2026-11-21T23:49:39+00:00"
+        },
+        {
+            "name": "ibericode/vat",
+            "version": "2.2.2",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/ibericode/vat.git",
+                "reference": "bfe46f42edf5ff64d9aa3e51185d6e5c25200f49"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/ibericode/vat/zipball/bfe46f42edf5ff64d9aa3e51185d6e5c25200f49",
+                "reference": "bfe46f42edf5ff64d9aa3e51185d6e5c25200f49",
+                "shasum": ""
+            },
+            "require": {
+                "ext-curl": "*",
+                "ext-json": "*",
+                "php": ">=8.2"
+            },
+            "require-dev": {
+                "phpstan/phpstan": "^2.1",
+                "phpunit/phpunit": "^11.1",
+                "squizlabs/php_codesniffer": "^4.0"
+            },
+            "suggest": {
+                "ext-soap": "Needed to support VIES VAT number validation",
+                "ibericode/vat-bundle": "Symfony bundle for integrating this package"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Ibericode\\Vat\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Danny van Kooten",
+                    "email": "hi@dvk.co"
+                }
+            ],
+            "description": "PHP library for dealing with EU VAT",
+            "keywords": [
+                "vat"
+            ],
+            "support": {
+                "issues": "https://github.com/ibericode/vat/issues",
+                "source": "https://github.com/ibericode/vat/tree/2.2.2"
+            },
+            "time": "2026-10-20T11:20:54+00:00",
+            "published-time": "2026-10-20T11:21:03+00:00"
         },
         {
             "name": "json-mapper/json-mapper",
