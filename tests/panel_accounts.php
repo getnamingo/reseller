@@ -200,6 +200,7 @@ try {
 
     $customer = value("SELECT id FROM resellers WHERE username = 'customer'");
     check((int) value('SELECT role FROM resellers WHERE id = ?', [$customer]) === 1, 'Signup always creates a role-1 account');
+    check(value('SELECT billing_type FROM resellers WHERE id = ?', [$customer]) === 'individual', 'Registrar signups default to individual billing');
     check(value("SELECT CONCAT(currency, ':', available_balance) FROM wallets WHERE reseller_id = ?", [$customer]) === 'USD:0.0000', 'Signup creates an empty wallet in configured currency');
     check(value('SELECT terms_sha256 FROM panel_account_security WHERE reseller_id = ? AND accepted_at IS NOT NULL', [$customer]) === hash('sha256', $terms, true)
         && value('SELECT privacy_sha256 FROM panel_account_security WHERE reseller_id = ?', [$customer]) === hash('sha256', '<p>Operator privacy policy</p>', true), 'Acceptance records both policy hashes');
@@ -211,6 +212,7 @@ try {
     $panel = controller('reseller');
     check(str_contains(body(request('/login')), 'Create a reseller account'), 'Reseller shows reseller signup');
     $reseller = createSignup('reseller', '192.0.2.3');
+    check(value('SELECT billing_type FROM resellers WHERE id = ?', [$reseller]) === 'company', 'Reseller signups retain company billing');
     check((int) value('SELECT COUNT(*) FROM reseller_registries WHERE reseller_id = ?', [$reseller]) === 0, 'Reseller signup defaults to manual grants');
     $_ENV['PANEL_RESELLER_AUTO_ASSIGN'] = 'true';
     $optedIn = createSignup('auto-reseller', '192.0.2.4');

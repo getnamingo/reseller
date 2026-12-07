@@ -160,14 +160,19 @@ final class PanelController
                     $match[1] ?? null, $match[2] ?? null, $input, $ip);
             }
             if ($path === '/account/billing') {
+                $registrar = Config::get('PLATFORM_MODE') === 'registrar';
                 if ($method === 'POST') {
-                    BillingProfile::saveCustomer($this->pdo, $this->user['id'], $input);
+                    BillingProfile::saveCustomer($this->pdo, $this->user['id'], $input, $registrar);
                     Audit::record($this->pdo,$this->user['id'],'billing.profile_updated','reseller',$this->user['id'],$ip,[]);
                     $_SESSION['flash'] = 'Billing details saved. Issued invoices retain their original details.';
                     return $this->redirect($response, '/account/billing');
                 }
-                return $this->render($response, 'billing.twig', ['title'=>'Billing details',
-                    'account'=>PanelData::rows($this->pdo, 'SELECT * FROM resellers WHERE id = ?', [$this->user['id']])[0]]);
+                $account = PanelData::rows($this->pdo, 'SELECT * FROM resellers WHERE id = ?', [$this->user['id']])[0];
+                $type = $request->getQueryParams()['type'] ?? $account['billing_type'];
+                $type = $registrar && $type === 'individual' ? 'individual' : 'company';
+                return $this->render($response->withHeader('Cache-Control', 'private, no-store'), 'billing.twig', [
+                    'title' => 'Billing details', 'account' => $account, 'registrar' => $registrar, 'billing_type' => $type,
+                ]);
             }
             if (preg_match('#^(/admin)?/invoices(?:/([a-f0-9-]{36})(/pdf)?)?$#D', $path, $match)) {
                 $admin = ($match[1] ?? '') === '/admin';
@@ -441,6 +446,16 @@ final class PanelController
                 break;
             }
         }
+        $billing = $order['data']['purchase_billing'] ?? null;
+        $tax = null;
+        if ($billing !== null) {
+            $rate = $billing['buyer']['invoice_vat_rate'];
+            $tax = Invoices::splitVat($price, $rate) + ['rate' => $rate, 'country' => $billing['buyer']['country_code']];
+        }
+        $document = $order['status'] === 'succeeded' && $lastStep['job_uuid'] !== null
+            ? PanelData::rows($this->pdo, 'SELECT id, document_type FROM invoices WHERE purchase_job_id = ? AND reseller_id = ?',
+                [$lastStep['job_uuid'], $owner])[0] ?? null
+            : null;
         return $this->render($response->withHeader('Cache-Control', 'no-store'), 'order.twig', [
             'title' => 'Register ' . $order['domainname'],
             'id' => $id, 'domain' => $order['domainname'], 'registry_id' => $order['registry_id'], 'status' => $order['status'],
@@ -449,7 +464,7 @@ final class PanelController
             'enough_wallet' => Util::compareMoney($this->user['available_balance'], $price) >= 0,
             'stripe_enabled' => StripeGateway::enabled(), 'payment' => $payment,
             'checkout_enabled' => Domains::checkoutEnabled($this->user),
-            'job_id' => $lastStep['job_uuid'], 'message' => $lastStep['message'] ?? '',
+            'job_id' => $lastStep['job_uuid'], 'message' => $lastStep['message'] ?? '', 'tax' => $tax, 'document' => $document,
         ]);
     }
 
@@ -622,6 +637,7 @@ final class PanelController
                 ->withHeader('Content-Security-Policy',"default-src 'none'; frame-ancestors 'self'")
                 ->withHeader('Content-Disposition',(($request->getQueryParams()['download'] ?? '') === '1' ? 'attachment' : 'inline').'; filename="'.$invoice['invoice_number'].'.pdf"');
         }
+        $data['title'] = $invoice['document_type'] === 'receipt' ? 'Receipt' : 'Invoice';
         return $this->render($response->withHeader('Cache-Control','private, no-store'), 'invoice.twig', $data + ['record'=>$invoice,'invoice'=>Invoices::decode($invoice)]);
     }
 
@@ -699,7 +715,7 @@ final class PanelController
             'path' => $path, 'url' => $url, 'key' => Util::uuid(), 'operations' => $public, 'pending' => $pending,
             'version' => $version, 'batch' => $batch, 'page' => $this->page($request),
             'resellers' => $admin ? PanelData::rows($this->pdo, 'SELECT id, username FROM resellers ORDER BY username') : [],
-            'retail_checkout' => $retail,
+            'retail_checkout' => $retail, 'purchase_invoicing' => $retail && Invoices::enabled(),
             'registration_form_open' => $retail && array_key_exists('register', $request->getQueryParams()),
             'registration_name' => $retail && is_string($request->getQueryParams()['register'] ?? null) ? $request->getQueryParams()['register'] : '',
         ];

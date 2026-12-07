@@ -24,6 +24,7 @@
 <h3 class="mt-4">DNSSEC (optional)</h3>{% include 'partials/domain_dnssec.twig' %}<div class="form-hint">Supplying DS records uses the API's DNSSEC registration command, at the normal registration price.</div>
 {% include 'partials/domain_native.twig' %}
 {% if retail_checkout %}
+{% if purchase_invoicing %}<p class="form-hint mt-3"><a href="/account/billing">Check your billing details</a> before placing an order.</p>{% endif %}
 <button class="btn btn-primary mt-3">Review price and availability</button></div></form></details>
 {% else %}
 </div><div class="modal-footer"><button class="btn" type="button" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary">Create at configured prices</button></div></form></div></div>

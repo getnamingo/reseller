@@ -381,11 +381,11 @@ final class Auth
     }
 
     // Call within the transaction that owns account creation.
-    public static function createAccount(PDO $pdo, string $username, string $hash, string $currency, string $email = ''): string
+    public static function createAccount(PDO $pdo, string $username, string $hash, string $currency, string $email = '', string $billingType = 'company'): string
     {
         $id = Util::uuid();
-        $pdo->prepare('INSERT INTO resellers (id, username, email, password_hash, currency, role) VALUES (?, ?, ?, ?, ?, 1)')
-            ->execute([$id, $username, $email, $hash, $currency]);
+        $pdo->prepare('INSERT INTO resellers (id, username, email, password_hash, currency, billing_type, role) VALUES (?, ?, ?, ?, ?, ?, 1)')
+            ->execute([$id, $username, $email, $hash, $currency, $billingType]);
         $pdo->prepare('INSERT INTO wallets (reseller_id, currency) VALUES (?, ?)')->execute([$id, $currency]);
         return $id;
     }
@@ -938,13 +938,26 @@ final class Ledger
                 ]);
             }
 
+            $cycle = 'monthly';
+            $billingNonce = $billingCipher = null;
+            $hasReview = $quote !== null && array_key_exists('purchase_billing', $quote);
+            if ($price !== '0.0000' && ($hasReview || Config::get('PLATFORM_MODE') === 'registrar')) {
+                $cycle = 'purchase';
+                $billing = $hasReview ? $quote['purchase_billing'] : Invoices::purchaseBilling($pdo, $resellerId);
+                if ($billing !== null) {
+                    [$billingNonce, $billingCipher] = Crypto::encrypt(Util::json($billing), 'purchase-billing:' . $jobId);
+                }
+            }
+
             [$nonce, $cipher] = Crypto::encrypt($requestJson, 'job-request:' . $jobId);
             $insert = $pdo->prepare(
                 'INSERT INTO epp_jobs
-                 (id, reseller_id, registry_id, command, idempotency_key, request_hash, request_nonce, request_cipher, price, currency, parent_job_id)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 (id, reseller_id, registry_id, command, idempotency_key, request_hash, request_nonce, request_cipher, price, currency,
+                    parent_job_id, billing_cycle, purchase_billing_nonce, purchase_billing_cipher)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             );
-            $insert->execute([$jobId, $resellerId, $registryId, $command, $idempotencyKey, $requestHash, $nonce, $cipher, $price, $currency, $parentJob]);
+            $insert->execute([$jobId, $resellerId, $registryId, $command, $idempotencyKey, $requestHash, $nonce, $cipher,
+                $price, $currency, $parentJob, $cycle, $billingNonce, $billingCipher]);
 
             if ($price !== '0.0000') {
                 $update = $pdo->prepare(

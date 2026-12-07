@@ -441,3 +441,27 @@ CREATE TABLE IF NOT EXISTS wallet_payments (
 ) ENGINE=InnoDB;
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('013_wallet_payments');
+
+ALTER TABLE resellers
+    ADD COLUMN IF NOT EXISTS billing_type ENUM('company', 'individual') NOT NULL DEFAULT 'company';
+
+ALTER TABLE epp_jobs
+    ADD COLUMN IF NOT EXISTS billing_cycle ENUM('monthly', 'purchase') NOT NULL DEFAULT 'monthly',
+    ADD COLUMN IF NOT EXISTS purchase_billing_nonce BINARY(24) NULL,
+    ADD COLUMN IF NOT EXISTS purchase_billing_cipher MEDIUMBLOB NULL,
+    ADD INDEX IF NOT EXISTS idx_job_purchase_billing (billing_cycle, status, id);
+
+ALTER TABLE invoices
+    ADD COLUMN IF NOT EXISTS purchase_job_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    ADD COLUMN IF NOT EXISTS document_type ENUM('invoice', 'receipt') NOT NULL DEFAULT 'invoice',
+    ADD COLUMN IF NOT EXISTS monthly_period DATE NULL;
+
+UPDATE invoices SET monthly_period = period_start WHERE purchase_job_id IS NULL AND monthly_period IS NULL;
+
+ALTER TABLE invoices
+    ADD UNIQUE INDEX IF NOT EXISTS uq_invoice_monthly (reseller_id, monthly_period),
+    ADD UNIQUE INDEX IF NOT EXISTS uq_invoice_purchase (purchase_job_id),
+    ADD CONSTRAINT fk_invoice_purchase FOREIGN KEY IF NOT EXISTS (purchase_job_id) REFERENCES epp_jobs(id),
+    DROP INDEX IF EXISTS uq_invoice_period;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('014_purchase_invoices');

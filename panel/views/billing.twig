@@ -1,7 +1,33 @@
 {% extends 'layouts/app.twig' %}
 {% block content %}
-<div class="card card-body"><h2 class="card-title">Company billing details</h2><p class="text-secondary">Use your company's registered details. These are saved on newly issued invoices. An administrator sets the VAT treatment. Changes to legal identity, country or VAT number require a new tax review before the next invoice.</p><form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
-<div class="row g-3">{% for field,label in {'company':'Registered company name','company_number':'Company registration number','vat_number':'VAT identification number (if registered)','billing_email':'Invoice email','billing_city':'City','billing_postcode':'Postal code','country_code':'Country'} %}<div class="col-md-6"><label class="form-label">{{ label }}{% if field == 'country_code' %}{% include 'partials/country_select.twig' with {countries: countries, country_name: field, country_value: account.country_code, country_required: true} only %}{% else %}<input class="form-control" name="{{ field }}" value="{{ attribute(account,field) }}" maxlength="{{ field in ['company','billing_email'] ? 254 : (field == 'country_code' ? 2 : (field == 'billing_city' ? 128 : (field == 'company_number' ? 64 : 32))) }}" type="{{ field == 'billing_email' ? 'email' : 'text' }}"{% if field != 'vat_number' %} required{% endif %}>{% endif %}</label></div>{% endfor %}</div>
-<label class="form-label mt-3">Registered street address<textarea class="form-control" name="address" maxlength="2000" rows="3" required>{{ account.address }}</textarea></label>
-<p class="text-secondary">VAT treatment: {{ account.invoice_tax_mode }} · VAT rate: {{ account.invoice_vat_rate }}%. {{ account.invoice_tax_note }}</p><button class="btn btn-primary">Save billing details</button></form></div>
+{% set individual = billing_type == 'individual' %}
+{% if registrar %}
+<div class="btn-list mb-3">
+  <a class="btn {{ individual ? 'btn-primary' : 'btn-outline-primary' }}" href="/account/billing?type=individual">Individual</a>
+  <a class="btn {{ individual ? 'btn-outline-primary' : 'btn-primary' }}" href="/account/billing?type=company">Company</a>
+</div>
+{% endif %}
+<div class="card card-body">
+<h2 class="card-title">{{ individual ? 'Individual billing details' : 'Company billing details' }}</h2>
+<p class="text-secondary">{{ individual ? 'Enter your legal name and billing address. Your billing country determines the applicable purchase tax rule.' : 'Enter your company’s registered details. An administrator sets the VAT treatment and reviews changes to legal identity, country or VAT number.' }}</p>
+<form method="post" action="/account/billing">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="billing_type" value="{{ billing_type }}">
+<div class="row g-3">
+{% if individual %}
+<div class="col-md-6"><label class="form-label">Full name<input class="form-control" name="display_name" value="{{ account.display_name }}" maxlength="255" autocomplete="name" required></label></div>
+{% else %}
+{% for field, label in {'company':'Registered company name','company_number':'Company registration number','vat_number':'VAT identification number (if registered)'} %}
+<div class="col-md-6"><label class="form-label">{{ label }}<input class="form-control" name="{{ field }}" value="{{ attribute(account, field) }}" maxlength="{{ {'company':255,'company_number':64,'vat_number':32}[field] }}"{% if field != 'vat_number' %} required{% endif %}></label></div>
+{% endfor %}
+{% endif %}
+<div class="col-md-6"><label class="form-label">Billing email<input class="form-control" type="email" name="billing_email" value="{{ account.billing_email ?: (individual ? account.email : '') }}" maxlength="254" required></label></div>
+<div class="col-md-6"><label class="form-label">Country{% include 'partials/country_select.twig' with {countries: countries, country_name: 'country_code', country_value: account.country_code, country_required: true} only %}</label></div>
+<div class="col-md-6"><label class="form-label">City<input class="form-control" name="billing_city" value="{{ account.billing_city }}" maxlength="128" required></label></div>
+<div class="col-md-6"><label class="form-label">Postal code<input class="form-control" name="billing_postcode" value="{{ account.billing_postcode }}" maxlength="32"{% if not individual %} required{% endif %}></label></div>
+</div>
+<label class="form-label mt-3">{{ individual ? 'Street address' : 'Registered street address' }}<textarea class="form-control" name="address" maxlength="2000" rows="3" required>{{ account.address }}</textarea></label>
+{% if not individual %}<p class="text-secondary">VAT treatment: {{ account.invoice_tax_mode }} · VAT rate: {{ account.invoice_vat_rate }}%. {{ account.invoice_tax_note }}</p>{% endif %}
+<button class="btn btn-primary">Save billing details</button>
+</form></div>
 {% endblock %}

@@ -399,16 +399,16 @@ Use `https://` for the health check when direct API TLS is enabled.
 
 ## Monthly invoicing
 
-The installer and `deploy/upgrade.sh` install `cron`, DejaVu fonts and a monthly entry at `/etc/cron.d/namingo-reseller-invoicing`. It runs `bin/invoicing.php` as `namingo-api` at **04:15 on the second day of each month, in the server's timezone**. Using the second day ensures the previous UTC calendar month has closed in every server timezone. `flock` prevents overlapping installed cron runs; per-account database locks and unique monthly invoice keys also protect manual reruns. Logs go to `/var/log/namingo-invoicing.log` with monthly rotation.
+The installer and `deploy/upgrade.sh` install `cron`, DejaVu fonts and the invoice schedule at `/etc/cron.d/namingo-reseller-invoicing`. It runs `bin/invoicing.php` as `namingo-api` at **04:15 on the second day of each month, in the server's timezone**. Using the second day ensures the previous UTC calendar month has closed in every server timezone. `flock` prevents overlapping installed cron runs; per-account database locks and unique monthly invoice keys also protect manual reruns. A separate per-minute run issues and delivers documents for settled registrar purchases. Both runs log to `/var/log/namingo-invoicing.log` with monthly rotation.
 
 Invoicing starts disabled. Before enabling it:
 
-1. Run `composer install --no-dev --classmap-authoritative` and `php bin/manage.php migrate`. Migration `009_invoicing.php` adds company billing/VAT fields without replacing existing account details, then creates the invoice index and number sequences. It can resume after partially completed DDL.
+1. Run `composer install --no-dev --classmap-authoritative` and `php bin/manage.php migrate`. The schema upgrade adds individual billing and purchase-document tracking while preserving existing monthly invoices and number sequences.
 2. Set the `INVOICE_SELLER_*` fields in `.env`: registered legal name, company registration number, registered street address/city/postcode/country, billing email, VAT ID where applicable, and national VAT reporting currency. Use two-letter uppercase country codes and three-letter currency codes. Keep these details accurate before the first invoice is issued.
 3. Complete each reseller's billing details in **Administration → Resellers → account**: registered company name and number, street address, city, postal code, country, invoice email, and VAT ID if registered. Administrators select `standard`, `reverse_charge`, or `exempt`, the VAT percentage, and the tax basis note. The default `unconfigured` blocks issuance. Standard VAT requires the supplier VAT ID; a zero standard rate requires a tax-basis note. Reverse charge requires both VAT IDs and a legal-basis note; exemption requires a note and zero rate. Validate tax treatment and registration status outside the application. No VAT/VIES decision is inferred merely from entering a number. A reseller can update its own details at `/account/billing`; legal identity/country/VAT changes reset its tax treatment for administrator review.
-4. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY=tls` (STARTTLS) or `smtps`, and optional `SMTP_USERNAME`/`SMTP_PASSWORD`. TLS certificate verification remains enabled. `none` is allowed only for a loopback mail relay. Email comes from the invoice's snapshotted issuer email. Set `INVOICING_ENABLED=1` after configuration is complete. An incomplete reseller is reported and skipped without blocking other accounts.
+4. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY=tls` (STARTTLS) or `smtps`, and optional `SMTP_USERNAME`/`SMTP_PASSWORD`. TLS certificate verification remains enabled. `none` is allowed only for a loopback mail relay. Email comes from the invoice's snapshotted issuer email. Set `INVOICING_ENABLED=1` after configuration is complete. An incomplete reseller is reported and skipped without blocking other accounts. For individual registrar customers, configure `INVOICE_B2C_TAX_RULES` as described in the [panel guide](panel.md#invoices-and-company-billing).
 
-Monthly invoices cover **completed ledger service charges**, using each charge's UTC posting date. Wallet top-ups, temporary holds/releases and manual adjustments are excluded; deposits are not invoiced a second time. Suspended resellers are included, and a reseller that existed during the period but had no charges gets a zero-activity invoice. Administrators do not receive reseller invoices merely because they have an account. Late-settled operations appear in the month their charge posts. This is a service-consumption invoice workflow, not an advance-payment/credit-note workflow; advance invoices, refunds and statutory structured e-invoice submissions remain outside this feature.
+Monthly invoices run in reseller mode and cover **completed ledger service charges eligible for monthly billing**, using each charge's UTC posting date. Wallet top-ups, temporary holds/releases and manual adjustments are excluded; deposits are not invoiced a second time. Suspended resellers are included, and a reseller that existed during the period but had no charges gets a zero-activity invoice. Administrators do not receive reseller invoices merely because they have an account. Late-settled operations appear in the month their charge posts. This is a service-consumption invoice workflow, not an advance-payment/credit-note workflow; advance invoices, refunds and statutory structured e-invoice submissions remain outside this feature.
 
 Existing ledger charges are treated as **VAT-inclusive, already paid**. Invoicing never adds a new wallet debit or retroactively increases a price. Decimal arithmetic splits the charged total into net and VAT, preserving the ledger's four-decimal precision. One approved tax treatment applies per reseller and invoice period. Configure accounting/tax policy accordingly before enabling automation; the application does not infer historical tax changes or country-specific obligations. The invoice includes issuer/customer details, sequential number, issue/service dates, quantities, net unit prices, VAT breakdown and the applicable tax note. Reference: [European Commission VAT invoice information](https://taxation-customs.ec.europa.eu/taxation/vat/vat-businesses/invoicing_en).
 
@@ -418,14 +418,16 @@ For nonzero VAT in a currency different from `INVOICE_SELLER_TAX_CURRENCY`, conf
 INVOICE_TAX_FX_RATES='{"2026-10":{"USD":"0.92"}}'
 ```
 
-The selected rate and national-currency VAT amount are frozen on the invoice. A missing conversion blocks that invoice. Set an appropriate accounting rate before generation; the application does not fetch exchange rates.
+The selected rate and national-currency VAT amount are frozen on the invoice. For purchase documents, the accounting month is the UTC month of the settled charge. A missing conversion defers that document until the rate is configured. Set an appropriate accounting rate before generation; the application does not fetch exchange rates.
 
 Manual runs are safe to repeat:
 
 ```bash
 # Default: generate the previous completed UTC month and send definitely unsent emails.
 sudo -u namingo-api php8.5 /opt/namingo-reseller-api/bin/invoicing.php
-# Backfill/recover a particular month. This creates real numbered invoices but sends no email.
+# Issue settled purchase documents immediately.
+sudo -u namingo-api php8.5 /opt/namingo-reseller-api/bin/invoicing.php --purchases
+# Generate a reseller month without sending email.
 sudo -u namingo-api php8.5 /opt/namingo-reseller-api/bin/invoicing.php --month=2026-10 --no-email
 ```
 
@@ -445,4 +447,4 @@ sudo install -o root -g root -m 0644 deploy/namingo-reseller-invoicing.logrotate
 sudo systemctl enable --now cron
 ```
 
-Run `php tests/invoices.php` against a disposable MariaDB database with the existing `TEST_MYSQL_*` settings. Tests generate real PDF bytes and MIME messages, simulate SMTP success/failure, verify encrypted file integrity and account isolation, exercise period/VAT arithmetic and migration recovery, and never contact a real recipient.
+Run `php tests/invoices.php` and `php tests/purchase_invoices.php` against a disposable MariaDB database with the existing `TEST_MYSQL_*` settings. Tests generate real PDF bytes and MIME messages, simulate SMTP success/failure, verify encrypted file integrity and account isolation, exercise period/VAT arithmetic and migration recovery, and never contact a real recipient.

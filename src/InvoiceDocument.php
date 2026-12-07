@@ -26,10 +26,11 @@ final class InvoiceDocument
 {
     public static function party(array $data, bool $seller = false): string
     {
+        $name = $seller ? $data['name'] : ($data['display_name'] ?? $data['company']);
+        $locality = $seller ? $data['postcode'] . ' ' . $data['city'] : trim(($data['billing_postcode'] ?? '') . ' ' . $data['billing_city']);
         return implode("\n", array_filter([
-            $data[$seller ? 'name' : 'company'], $data['address'],
-            $seller ? $data['postcode'].' '.$data['city'] : $data['billing_postcode'].' '.$data['billing_city'],
-            $data[$seller ? 'country' : 'country_code'], 'Company no. '.$data['company_number'],
+            $name, $data['address'], $locality, $data[$seller ? 'country' : 'country_code'],
+            empty($data['company_number']) ? '' : 'Company no. '.$data['company_number'],
             empty($data['vat_number']) ? '' : 'VAT '.$data['vat_number'], $data[$seller ? 'email' : 'billing_email'],
         ],static fn($s)=>$s!==''));
     }
@@ -45,11 +46,13 @@ final class InvoiceDocument
         });
         $page=$pdf->addPage();
         $page->setFillColor($navy)->rect(0,0,210,38)->fill();
-        $page->setFillColor(Color::hex('ffffff'))->setFont($font->bold(),27)->text(18,23,'INVOICE');
+        $page->setFillColor(Color::hex('ffffff'))->setFont($font->bold(),27)->text(18,23,($invoice['document_type'] ?? 'invoice') === 'receipt' ? 'RECEIPT' : 'INVOICE');
         $page->setFont($font,11)->text(120,23,$invoice['number']);
         $page->setFillColor($blue)->rect(0,38,210,2)->fill();
         $page->setFont($font,9)->setFillColor($gray)->text(18,50,'ISSUED '.$invoice['issued_at']);
-        $page->text(18,57,'SERVICE PERIOD '.$invoice['period_start'].' — '.$invoice['period_end']);
+        $period = isset($invoice['purchase_job_id']) ? 'SUPPLY DATE ' . $invoice['period_start']
+            : 'SERVICE PERIOD ' . $invoice['period_start'] . ' — ' . $invoice['period_end'];
+        $page->text(18,57,$period);
         $page->setFont($font->bold(),9)->setFillColor($blue)->text(18,71,'FROM')->text(108,71,'BILL TO');
         $page->setFont($font,9)->setFillColor($navy);
         $left=$page->cell(x:18,y:76,w:82,text:self::party($invoice['seller'],true),padding:0);

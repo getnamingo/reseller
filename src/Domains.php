@@ -184,9 +184,11 @@ final class Domains
             if ($currency !== $actor['currency']) {
                 throw new ApiException(409, 'currency_mismatch', 'The domain price currency must match your wallet.');
             }
+            $purchaseBilling = $price === '0.0000' ? null : Invoices::purchaseBilling($pdo, $owner);
             self::throttle($pdo, $owner);
             $check = Ledger::createJob($pdo, $owner, $registry, 'domain.check', 'order-check-' . $id, ['domains' => [$name]]);
-            $data = ['action' => 'create', 'steps' => $steps, 'message' => '', 'check' => $check['job_id'], 'years' => $years];
+            $data = ['action' => 'create', 'steps' => $steps, 'message' => '', 'check' => $check['job_id'],
+                'years' => $years, 'purchase_billing' => $purchaseBilling];
             [$nonce, $cipher] = Crypto::encrypt(Util::json($data), 'panel-domain:' . $id);
             $pdo->prepare("INSERT INTO panel_domain_operations
                 (id, batch_id, reseller_id, registry_id, domainname, request_hash, status, data_nonce, data_cipher, order_price, order_currency)
@@ -304,6 +306,9 @@ final class Domains
                     if (($row['order_price'] ?? null) !== null) {
                         $quote = ['amount' => str_starts_with($step['command'], 'domain.create') ? $row['order_price'] : '0.0000',
                             'currency' => $row['order_currency']];
+                        if (array_key_exists('purchase_billing', $row['data'])) {
+                            $quote['purchase_billing'] = $row['data']['purchase_billing'];
+                        }
                     }
                     $job = Ledger::createJob($pdo, $row['reseller_id'], $row['registry_id'], $step['command'],
                         'panel-domain-' . $row['id'] . '-' . $i, $step['params'], $quote);

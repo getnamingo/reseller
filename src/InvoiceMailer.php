@@ -28,12 +28,18 @@ final class InvoiceMailer
     {
         $mail = Smtp::create();
         $mail->setFrom($invoice['seller']['email'],$invoice['seller']['name']);
-        $mail->addAddress($invoice['customer']['billing_email'],$invoice['customer']['company']);
-        $mail->Subject='Invoice '.$invoice['number'].' — '.substr($invoice['period_start'],0,7);
+        $customer = $invoice['customer'];
+        $mail->addAddress($customer['billing_email'], $customer['display_name'] ?? $customer['company']);
+        $title = ($invoice['document_type'] ?? 'invoice') === 'receipt' ? 'Receipt' : 'Invoice';
+        $purchase = isset($invoice['purchase_job_id']);
+        $date = $purchase ? $invoice['period_start'] : substr($invoice['period_start'], 0, 7);
+        $mail->Subject = $title . ' ' . $invoice['number'] . ' — ' . $date;
         $domain=substr(strrchr($invoice['seller']['email'],'@'),1);
         $mail->MessageID='<invoice.'.$id.'@'.$domain.'>';
         $mail->isHTML(true); $mail->Body=InvoiceDocument::emailHtml($invoice);
-        $mail->AltBody='Invoice '.$invoice['number']."\nService period: ".$invoice['period_start'].' to '.$invoice['period_end']."\nTotal: ".$invoice['total'].' '.$invoice['currency']."\n".$invoice['payment_note']."\nThe PDF invoice is attached.";
+        $period = $purchase ? 'Supply date: ' . $invoice['period_start'] : 'Service period: ' . $invoice['period_start'] . ' to ' . $invoice['period_end'];
+        $mail->AltBody = $title . ' ' . $invoice['number'] . "\n" . $period . "\nTotal: " . $invoice['total'] . ' '
+            . $invoice['currency'] . "\n" . $invoice['payment_note'] . "\nThe PDF is attached.";
         $mail->addStringAttachment($pdf,$invoice['number'].'.pdf',PHPMailer::ENCODING_BASE64,'application/pdf');
         return $mail;
     }
