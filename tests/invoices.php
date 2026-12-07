@@ -151,10 +151,16 @@ try {
     $fx=Invoices::snapshot($customer,Invoices::issuer(),$charges,$start,$end);
     check($fx['tax_currency_vat']==='1.8200' && $fx['total']==='12.0000','Frozen VAT currency conversion preserves charged total');
     try{Invoices::period(gmdate('Y-m'));check(false,'Current month blocked');}catch(Namingo\ResellerApi\ApiException){check(true,'Incomplete month refused');}
-    // Upgrade adds billing columns to legacy accounts without losing identity or issuing invoices.
-    foreach(array_keys(BillingProfile::COLUMNS) as $column){$pdo->exec('ALTER TABLE resellers DROP COLUMN '.$column);}
-    require dirname(__DIR__).'/database/009_invoicing.php';require dirname(__DIR__).'/database/009_invoicing.php';
-    check(value('SELECT username FROM resellers WHERE id=?',[$a])==='reseller-a' && value('SELECT COUNT(*) FROM invoices')==='2','Migration preserves account and invoice data and can repeat');
+    // Reapply the new invoice schema to monthly rows that predate purchase documents.
+    $pdo->exec('ALTER TABLE invoices DROP INDEX uq_invoice_monthly, DROP COLUMN monthly_period,
+        ADD UNIQUE INDEX uq_invoice_period (reseller_id, period_start)');
+    $schema = file_get_contents(dirname(__DIR__) . '/database/schema.sql');
+    $pdo->exec($schema);
+    $pdo->exec($schema);
+    check(value('SELECT username FROM resellers WHERE id=?', [$a]) === 'reseller-a'
+        && value('SELECT COUNT(*) FROM invoices WHERE monthly_period = period_start') === '2',
+        'Purchase migration preserves the monthly keys and can repeat');
+    check(Invoices::issue($pdo, $a, $month, $storage)['id'] === $invoice['id'], 'Legacy monthly invoice rerun retains the original PDF');
     echo "PASS: {$checks} invoice workflow assertions\n";
 } finally {
     $pdo=null;$dbAdmin->exec("DROP DATABASE `$db`");session_destroy();

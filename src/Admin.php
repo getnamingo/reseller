@@ -339,6 +339,9 @@ final class Admin
             }
         }
         unset($value);
+        if (isset($changes['billing_type']) && !in_array($changes['billing_type'], ['company', 'individual'], true)) {
+            throw new ApiException(422, 'invalid_billing', 'Choose individual or company billing.');
+        }
         if (isset($changes['invoice_tax_mode']) && !in_array($changes['invoice_tax_mode'], ['unconfigured','standard','reverse_charge','exempt'], true)
             || isset($changes['invoice_vat_rate']) && (preg_match('/^(?:[0-9]|[1-9][0-9])(?:\.[0-9]{1,2})?$/D', $changes['invoice_vat_rate']) !== 1)) {
             throw new ApiException(422, 'invalid_tax_policy', 'Choose a valid tax treatment and VAT rate from 0 to 99.99.');
@@ -350,7 +353,7 @@ final class Admin
             $username = $previous === false ? false : $previous['username'];
             if ($username === false) { throw new ApiException(404, 'user_not_found', 'Reseller was not found.'); }
             if (!isset($changes['invoice_tax_mode'])) {
-                foreach (['company','company_number','vat_number','country_code'] as $field) {
+                foreach (['billing_type','company','company_number','vat_number','country_code'] as $field) {
                     if (isset($changes[$field]) && $changes[$field] !== $previous[$field]) { $changes['invoice_tax_mode'] = 'unconfigured'; break; }
                 }
             }

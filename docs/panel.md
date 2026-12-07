@@ -482,11 +482,39 @@ Run the normal `php bin/manage.php migrate` upgrade before restarting the servic
 
 ## Invoices and company billing
 
-**Billing → Invoices** lists the signed-in account's invoices, with a detailed view, inline PDF and PDF download. **Billing → Administration → Invoices** shows every reseller's invoices, email delivery state and confirmed retry action for unsent/uncertain emails. Invoice PDFs and views have the same account boundary; a UUID alone never grants access. Reseller workspace routes remain own-account-only even for an administrator.
+**Billing → Invoices** lists the signed-in account’s invoices and receipts. Each
+document has a detailed view and a private PDF download. **Billing →
+Administration → Invoices** lists documents across accounts and shows email
+delivery and retry controls.
 
-Use **Account → Edit billing details** for registered company details and the invoice recipient. Administrators add the VAT policy on the reseller edit page. Legal identity, country or VAT ID changes by a reseller require renewed administrator tax review. Required billing details and an approved VAT policy must be complete before a monthly invoice can be generated. Issued invoices retain their original billing snapshot.
+In reseller mode, save registered company details at **Account → Edit billing
+details**. An administrator sets the VAT treatment. Changes to legal identity,
+country or VAT ID require a new company tax review. The monthly run uses the
+completed UTC calendar month.
 
-The monthly CLI, SMTP settings, private encrypted storage, migration and operational behavior are documented in [Monthly invoicing](install.md#monthly-invoicing). Install/upgrade scripts add the monthly cron entry; it stays inactive until `INVOICING_ENABLED=1` is configured. Default invoice periods are completed UTC calendar months, and amounts are the already-paid ledger service charges, inclusive of any configured VAT.
+In registrar mode, choose **Individual** or **Company** on the same billing page.
+Individuals enter their legal name, billing address, country and email. Companies
+use the existing administrator-approved VAT treatment. With invoicing enabled,
+the application captures the applicable billing details and tax rule at purchase.
+Checkout shows net, VAT and the existing VAT-inclusive price. The purchase run
+issues a document for each settled service charge. Wallet top-ups and rejected or
+unsettled registry operations do not generate purchase documents.
+
+Set `INVOICE_B2C_TAX_RULES` to a JSON object keyed by the customer's two-letter
+billing country. Each rule takes a quoted decimal `rate`, a `document` of `invoice` or
+`receipt`, and an optional `note`. Invoice is the default document. A zero rate
+requires a tax basis note. A billing country without a configured rule cannot
+complete an individual purchase while invoicing is enabled.
+
+The operator chooses the rate and document for each market. This uses a
+customer-declared billing country. Any required customer-location evidence,
+fiscal receipt integration or statutory reporting belongs to the operator's
+tax workflow. Rules on the place of taxation and invoice requirements vary.
+[Place of taxation](https://taxation-customs.ec.europa.eu/taxation/vat/vat-directive/place-taxation_en)
+and [VAT invoicing](https://taxation-customs.ec.europa.eu/taxation/vat/vat-businesses/invoicing_en).
+
+See [invoice setup and operations](install.md#monthly-invoicing) for the
+`INVOICING_ENABLED` flag, cron, SMTP and encrypted storage settings.
 
 ## DNS hosting
 

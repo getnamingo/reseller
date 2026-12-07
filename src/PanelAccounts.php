@@ -140,7 +140,8 @@ final class PanelAccounts
             throw new RuntimeException('PANEL_REGISTRATION_CURRENCY must be a three-letter code.');
         }
         try {
-            $id = Auth::createAccount($this->pdo, $username, self::password($input), $currency, $email);
+            $billingType = Config::get('PLATFORM_MODE') === 'registrar' ? 'individual' : 'company';
+            $id = Auth::createAccount($this->pdo, $username, self::password($input), $currency, $email, $billingType);
         } catch (PDOException $e) {
             if ((int) ($e->errorInfo[1] ?? 0) === 1062) {
                 throw new ApiException(409, 'username_taken', 'That username is unavailable. Choose another.');

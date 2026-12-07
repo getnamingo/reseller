@@ -65,7 +65,9 @@ check test "$(bash "$root/deploy/install.sh" --help | head -n 1)" = 'Usage: sudo
 check bash -n "$root/deploy/install.sh"
 check grep -Fxq 'INVOICING_ENABLED=0' "$work/app.env"
 check grep -Fxq 'DATA_DIRECTORY=/var/lib/namingo-api/data' "$work/app.env"
-check test "$(awk '!/^#/ && NF > 5 {print $1,$2,$3,$4,$5,$6}' "$root/deploy/namingo-reseller-invoicing.cron")" = '15 4 2 * * namingo-api'
+check grep -Fq '15 4 2 * * namingo-api /usr/bin/flock' "$root/deploy/namingo-reseller-invoicing.cron"
+check grep -Fq '* * * * * namingo-api /usr/bin/flock -n /var/lib/namingo-api/data/purchase-invoicing.lock' "$root/deploy/namingo-reseller-invoicing.cron"
+check grep -Fq '/bin/invoicing.php --purchases' "$root/deploy/namingo-reseller-invoicing.cron"
 check grep -Fq '/usr/bin/flock -n /var/lib/namingo-api/data/invoicing.lock' "$root/deploy/namingo-reseller-invoicing.cron"
 check grep -Fq '/bin/invoicing.php' "$root/deploy/namingo-reseller-invoicing.cron"
 if [[ -n ${CADDY_BIN:-} ]]; then

@@ -2,6 +2,7 @@
 {% block content %}
 <div class="card card-body mb-3">
   <p class="h2">{{ price }} {{ currency }}</p>
+  {% if tax %}<p class="text-secondary">Net {{ tax.net }} {{ currency }} · VAT {{ tax.rate }}% ({{ tax.country }}) {{ tax.vat }} {{ currency }}</p>{% endif %}
   <p>{{ years }} {{ years == 1 ? 'year' : 'years' }} · Available wallet balance {{ user.available_balance }} {{ user.currency }}</p>
   {% if status == 'review' %}
     {% if availability == 'checking' %}
@@ -22,6 +23,7 @@
     {% if stripe_enabled and checkout_enabled %}<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary" name="action" value="stripe">Continue to Stripe Checkout</button></form>{% endif %}
   {% elseif status == 'succeeded' %}
     <p><a href="/domains/{{ registry_id }}/{{ domain }}">Domain registered</a>.</p>
+    {% if document %}<p><a href="/invoices/{{ document.id }}">View {{ document.document_type }}</a></p>{% endif %}
   {% elseif status == 'rejected' %}
     <p>The registration failed. Any funds credited for this order are available in your wallet unless a refund is in progress or complete.</p>
     {% if message %}<p class="text-secondary">{{ message }}</p>{% endif %}
