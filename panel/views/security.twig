@@ -1,0 +1,108 @@
+{% extends 'layouts/app.twig' %}
+{% block content %}
+{% if not recent %}
+<div class="card card-body mb-4">
+  <h2 class="card-title">Confirm your identity</h2>
+  <p>Confirm your identity to manage sign-in methods or create an API token.</p>
+  {% if passkeys %}
+    {% if passkeys_available %}
+    <form data-passkey="/account/security/confirm">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="btn btn-primary">Confirm with a passkey</button>
+      <p class="text-danger mt-2 mb-0" data-passkey-error role="alert" hidden></p>
+    </form>
+    {% else %}<p>Open the original HTTPS panel address to use your passkey.</p>{% endif %}
+  {% else %}
+  <form method="post" action="/account/security">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="action" value="confirm">
+    <label class="form-label">Current password<input class="form-control" type="password" name="password" autocomplete="current-password" maxlength="1024" required></label>
+    {% if totp_enabled %}
+    <label class="form-label">Authenticator code<input class="form-control" name="totp" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+    {% endif %}
+    <button class="btn btn-primary">Confirm identity</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="row g-4">
+  <div class="col-lg-6">
+    <section class="card card-body h-100">
+      <h2 class="card-title">Authenticator app</h2>
+      {% if totp_enabled %}
+      <p>{{ passkeys ? 'An authenticator app is configured for password sign-in if you remove all your passkeys.' : 'Password sign-in requires a code from your authenticator app.' }}</p>
+      {% if recent %}
+      <form method="post" action="/account/security">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-outline-danger" name="action" value="totp-disable">Remove authenticator app</button>
+      </form>
+      {% endif %}
+      {% elseif totp_secret %}
+      <p>Scan this QR code in Google Authenticator or another authenticator app.</p>
+      <img class="align-self-start mb-3" src="{{ totp_qr }}" width="200" height="200" alt="Authenticator setup QR code">
+      <p>Manual setup key <code class="text-break">{{ totp_secret }}</code></p>
+      <form method="post" action="/account/security">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="form-label">Current code<input class="form-control" name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+        <button class="btn btn-primary" name="action" value="totp-enable">Enable authenticator app</button>
+      </form>
+      {% else %}
+      <p>Require a six-digit code when signing in with a password.</p>
+      {% if recent %}
+      <form method="post" action="/account/security">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-primary" name="action" value="totp-start">Set up authenticator app</button>
+      </form>
+      {% endif %}
+      {% endif %}
+    </section>
+  </div>
+  <div class="col-lg-6">
+    <section class="card card-body h-100">
+      <h2 class="card-title">Passkeys</h2>
+      {% if passkeys %}
+      <p>Passkey sign-in is enabled. Add a passkey on another device as a backup.</p>
+      <ul class="list-group list-group-flush mb-3">
+        {% for key in passkeys %}
+        <li class="list-group-item px-0 d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div class="text-break"><strong>{{ key.label }}</strong><div class="text-secondary small">Added {{ key.created_at|date('Y-m-d', 'UTC') }}{% if key.last_used_at %} · Used {{ key.last_used_at|date('Y-m-d', 'UTC') }}{% endif %}</div></div>
+          {% if recent %}
+          <form method="post" action="/account/security">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="passkey_id" value="{{ key.id }}">
+            <button class="btn btn-sm btn-outline-danger" name="action" value="passkey-remove">{{ passkeys|length == 1 ? 'Remove and restore password sign-in' : 'Remove' }}</button>
+          </form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p>Adding your first passkey switches your account to passkey sign-in and revokes other sessions and existing API tokens.</p>
+      {% endif %}
+      {% if recent and passkeys_available %}
+      <form data-passkey="/account/security/passkey" data-passkey-create>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="form-label">Passkey name<input class="form-control" name="label" placeholder="For example, my phone" maxlength="80" required></label>
+        <button type="submit" class="btn btn-primary">Add passkey</button>
+        <p class="text-danger mt-2 mb-0" data-passkey-error role="alert" hidden></p>
+      </form>
+      {% endif %}
+    </section>
+  </div>
+</div>
+
+<section class="card card-body mt-4">
+  <h2 class="card-title">API access</h2>
+  <p>Create a bearer token for scripts and integrations. The token is displayed once and uses the usual API token expiry.</p>
+  {% if issued_token %}
+  <label class="form-label">API token<input class="form-control font-monospace" type="text" value="{{ issued_token.access_token }}" autocomplete="off" spellcheck="false" readonly></label>
+  {% elseif recent %}
+  <form method="post" action="/account/security">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn btn-outline-primary" name="action" value="api-token">Create API token</button>
+  </form>
+  {% endif %}
+</section>
+{% if passkeys_available %}<script src="/passkeys.js" defer></script>{% endif %}
+{% endblock %}

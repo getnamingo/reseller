@@ -239,7 +239,7 @@ $server->on('Request', static function (Request $request, Response $response) us
             if (!is_string($body['username'] ?? null) || !is_string($body['password'] ?? null)) {
                 throw new ApiException(422, 'invalid_credentials', 'username and password are required.');
             }
-            $token = Auth::login(Db::pdo(), $body['username'], $body['password'], $ip);
+            $token = Auth::login(Db::pdo(), $body['username'], $body['password'], $ip, $body['totp'] ?? null);
             $respond($response, 200, ['data' => $token], $requestId);
             return;
         }

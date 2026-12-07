@@ -81,6 +81,13 @@ An exposed command can still be unsupported by a particular registry protocol—
 
 ## API use
 
+Accounts without additional sign-in methods use username and password. If an
+authenticator app is enabled, include its current six-digit code as a string
+in the `totp` field. Each code can be accepted once. If any passkey is enabled,
+create a short-lived bearer token from **Account → Account security → API access**
+in the panel and use it for API requests. Password exchange is disabled for that
+account.
+
 Login:
 
 ```http
