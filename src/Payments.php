@@ -56,22 +56,24 @@ final class Payments
 
     public function startOrder(string $owner, string $id): array
     {
-        return $this->transaction(function () use ($owner, $id): array {
-            $order = Domains::order($this->pdo, $owner, $id, true);
-            if ($order['status'] === 'checkout') {
-                $payment = PanelData::rows($this->pdo, "SELECT * FROM wallet_payments WHERE order_id = ? AND status = 'open'", [$id])[0] ?? null;
-                if ($payment !== null && $payment['gateway'] === $this->gateway->name()) {
-                    return $payment;
+        return Domains::withAccountLock($this->pdo, $owner, function () use ($owner, $id): array {
+            return $this->transaction(function () use ($owner, $id): array {
+                $order = Domains::order($this->pdo, $owner, $id, true);
+                if ($order['status'] === 'checkout') {
+                    $payment = PanelData::rows($this->pdo, "SELECT * FROM wallet_payments WHERE order_id = ? AND status = 'open'", [$id])[0] ?? null;
+                    if ($payment !== null && $payment['gateway'] === $this->gateway->name()) {
+                        return $payment;
+                    }
                 }
-            }
-            Domains::requireReviewable($this->pdo, $order);
-            $minor = $this->gateway->minorUnits($order['order_price'], $order['order_currency']);
-            $paymentId = Util::uuid();
-            $this->pdo->prepare('INSERT INTO wallet_payments (id, reseller_id, order_id, gateway, amount, minor_units, currency)
-                VALUES (?, ?, ?, ?, ?, ?, ?)')
-                ->execute([$paymentId, $owner, $id, $this->gateway->name(), $order['order_price'], $minor, $order['order_currency']]);
-            $this->pdo->prepare("UPDATE panel_domain_operations SET status = 'checkout' WHERE id = ?")->execute([$id]);
-            return self::find($this->pdo, $paymentId, $owner);
+                Domains::requireReviewable($this->pdo, $order);
+                $minor = $this->gateway->minorUnits($order['order_price'], $order['order_currency']);
+                $paymentId = Util::uuid();
+                $this->pdo->prepare('INSERT INTO wallet_payments (id, reseller_id, order_id, gateway, amount, minor_units, currency)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)')
+                    ->execute([$paymentId, $owner, $id, $this->gateway->name(), $order['order_price'], $minor, $order['order_currency']]);
+                $this->pdo->prepare("UPDATE panel_domain_operations SET status = 'checkout' WHERE id = ?")->execute([$id]);
+                return self::find($this->pdo, $paymentId, $owner);
+            });
         });
     }
 
@@ -88,6 +90,10 @@ final class Payments
             throw new ApiException(409, 'checkout_needs_review', 'Contact support to verify this payment before trying again.');
         }
         $path = $payment['order_id'] === null ? '/payments/' . $payment['id'] : '/orders/' . $payment['order_id'];
+        if ($payment['order_id'] !== null) {
+            $order = Domains::order($this->pdo, $payment['reseller_id'], $payment['order_id']);
+            $payment['label'] = Domains::orderLabel($order['data']['action']);
+        }
         try {
             $checkout = $this->gateway->checkout($payment, rtrim(Config::required('PANEL_ORIGIN'), '/') . $path);
         } catch (ApiException $e) {
@@ -133,7 +139,7 @@ final class Payments
             }
             $order = Domains::order($this->pdo, $owner, $payment['order_id'], true);
             if ($order['status'] !== 'rejected' || !in_array($payment['status'], ['paid', 'refund_pending', 'refunded'], true)) {
-                throw new ApiException(409, 'refund_unavailable', 'Only a definitively rejected registration can be refunded.');
+                throw new ApiException(409, 'refund_unavailable', 'Only a definitively rejected order can be refunded.');
             }
             if ($payment['status'] === 'paid') {
                 Ledger::refundDeposit($this->pdo, $payment, 'hold');

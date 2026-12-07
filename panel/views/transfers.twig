@@ -1,5 +1,13 @@
 {% extends 'layouts/app.twig' %}
-{% block page_actions %}<button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#request-transfer">Request transfer</button>{% endblock %}
+{% block page_actions %}
+{% if retail_checkout %}
+<a class="btn" href="/orders">Domain orders</a>
+<button class="btn" data-bs-toggle="modal" data-bs-target="#request-transfer">Bulk transfer with existing credit</button>
+<button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#checkout-transfer">Transfer a domain</button>
+{% else %}
+<button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#request-transfer">Request transfer</button>
+{% endif %}
+{% endblock %}
 {% block content %}
 <div class="card"><div class="table-responsive"><table class="table table-vcenter card-table"><thead><tr><th>Domain</th>{% if section %}<th>{{ labels.account_role }}</th>{% endif %}<th>Registry</th><th>Direction</th><th>Status</th><th>Requested</th><th>Actions</th></tr></thead><tbody>
 {% for row in rows %}<tr><td class="fw-semibold">{{ row.domainname }}</td>{% if section %}<td>{{ row.username }}</td>{% endif %}<td>{{ row.registry }}</td><td><span class="badge {{ row.direction == 'incoming' ? 'bg-blue-lt' : 'bg-orange-lt' }}">{{ row.direction }}</span></td><td><span class="badge {{ row.status == 'succeeded' ? 'bg-green-lt' : (row.status in ['rejected','unknown'] ? 'bg-red-lt' : 'bg-blue-lt') }}">{{ row.tr_status ?: row.status }}</span>{% if row.latest_job_id != row.request_job_id or row.status != 'pending' %}<div class="small text-secondary">Latest operation: {{ row.job_status }}</div>{% endif %}</td><td>{{ row.requested_at ?: row.created_at }}</td><td><div class="btn-list flex-nowrap">
@@ -24,4 +32,22 @@
 <label class="form-label mt-3">Years<select class="form-select" name="years">{% for i in 1..10 %}<option>{{ i }}</option>{% endfor %}</select></label>
 {% include 'partials/domain_native.twig' %}
 </div><div class="modal-footer"><button class="btn" type="button" data-bs-dismiss="modal">Close</button><button class="btn btn-primary" type="submit">Request transfers at configured prices</button></div></form></div></div>
+{% if retail_checkout %}
+<div class="modal fade" id="checkout-transfer" tabindex="-1" aria-label="Transfer a domain" aria-hidden="true">
+  <div class="modal-dialog"><form class="modal-content" method="post" action="{{ path }}">
+    <div class="modal-header"><h2 class="modal-title">Transfer a domain</h2><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Close"></button></div>
+    <div class="modal-body">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="key" value="{{ order_key }}">
+      <input type="hidden" name="action" value="checkout">
+      <label class="form-label">Domain name<input class="form-control" name="domains" placeholder="example.com" required></label>
+      <label class="form-label mt-3">Authorization code<input class="form-control font-monospace" name="auth_code" autocomplete="off" spellcheck="false"></label>
+      <div class="form-hint">Use the transfer code from your current registrar if the registry requires one.</div>
+      <label class="form-label mt-3">Years<select class="form-select" name="years">{% for i in 1..10 %}<option>{{ i }}</option>{% endfor %}</select></label>
+      {% include 'partials/domain_native.twig' %}
+    </div>
+    <div class="modal-footer"><button class="btn" type="button" data-bs-dismiss="modal">Close</button><button class="btn btn-primary" type="submit">Review transfer</button></div>
+  </form></div>
+</div>
+{% endif %}
 {% endblock %}

@@ -19,7 +19,7 @@ declare(strict_types=1);
 
 
 use GuzzleHttp\Client;
-use Namingo\ResellerApi\{ApiException, Auth, Crypto, Domains, Ledger, PanelApi, PanelController, PanelSession, StripeGateway, Util};
+use Namingo\ResellerApi\{ApiException, Auth, Crypto, Domains, Ledger, Lifecycle, PanelApi, PanelController, PanelData, PanelSession, StripeGateway, Transfers, Util};
 use Nyholm\Psr7\{Response, ServerRequest};
 use Slim\Views\Twig;
 use Stripe\ApiRequestor;
@@ -180,7 +180,8 @@ try {
     $pdo->prepare('INSERT INTO reseller_registries (reseller_id, registry_id) VALUES (?, ?)')->execute([$customer, $registry]);
     $pdo->prepare("INSERT INTO reseller_tlds (reseller_id, registry_id, tld) VALUES (?, ?, 'com')")->execute([$customer, $registry]);
     $pdo->prepare("INSERT INTO registry_prices (registry_id, command, tld, period, amount, currency)
-        VALUES (?, 'domain.create', 'com', 1, 10, 'EUR')")->execute([$registry]);
+        VALUES (?, 'domain.create', 'com', 1, 10, 'EUR'), (?, 'domain.renew', 'com', 2, 18, 'EUR'),
+            (?, 'domain.transfer', 'com', 1, 7, 'EUR')")->execute([$registry, $registry, $registry]);
 
     PanelSession::login(Auth::login($pdo, 'customer', $password, '192.0.2.1'));
     check(str_contains((string) request('/wallet')->getBody(), 'Add funds with Stripe'), 'Reseller sees Stripe top-ups');
@@ -268,12 +269,88 @@ try {
     Domains::tick($pdo);
     Domains::tick($pdo);
     $domainHtml = (string) request('/domains/' . $registry . '/direct.com')->getBody();
-    check(str_contains($domainHtml, $expiry) && str_contains($domainHtml, 'Renew at configured price')
+    check(str_contains($domainHtml, $expiry) && str_contains($domainHtml, 'Review renewal')
         && str_contains($domainHtml, '/dns/' . $registry . '/direct.com'),
         'The registry snapshot populates expiry, renewal and managed DNS controls');
     check((int) value("SELECT COUNT(*) FROM panel_domain_operations WHERE domainname = 'direct.com' AND order_price IS NULL") === 1,
         'Repeated worker ticks and page visits leave only one post-registration refresh');
     check(signedEvent('checkout.session.completed', sessionEvent($pay, 1000))->getStatusCode() === 204 && balance('2.3400'), 'Webhook replay cannot restart or recredit completed order');
+
+    $domainUrl = '/domains/' . $registry . '/direct.com';
+    $renewal = Util::uuid();
+    $form = ['action' => 'renew', 'years' => '2', 'key' => $renewal, 'native' => '{"domainname":"other.com","regperiod":1}'];
+    $reviewUrl = '/orders/' . $renewal;
+    check(request($domainUrl, $form, false)->getStatusCode() === 403, 'Renewal review requires CSRF');
+    check(request($domainUrl, $form)->getHeaderLine('Location') === $reviewUrl
+        && request($domainUrl, $form)->getHeaderLine('Location') === $reviewUrl, 'Renewal review is durable and idempotent');
+    $renewalPage = (string) request($reviewUrl)->getBody();
+    check(str_contains($renewalPage, 'Domain renewal') && str_contains($renewalPage, '18.0000 EUR')
+        && str_contains($renewalPage, 'Pay by card') && !str_contains($renewalPage, 'Add funds to wallet'),
+        'A customer can review the full renewal price and pay by card with insufficient wallet credit');
+    $alternative = Util::uuid();
+    check(request($domainUrl, array_replace($form, ['key' => $alternative]))->getHeaderLine('Location') === '/orders/' . $alternative,
+        'A second browser tab can open a separate review before funding');
+
+    $renewalPay = checkoutOrder($renewal);
+    $checkout = end($mock->checkouts)[0]['line_items'][0]['price_data'];
+    check($checkout['product_data']['name'] === 'Domain renewal' && $checkout['unit_amount'] === 1800, 'Stripe uses the server-side renewal term price');
+    $before = count($mock->checkouts);
+    request('/orders/' . $alternative, ['action' => 'stripe']);
+    check(count($mock->checkouts) === $before, 'A second quote cannot start payment while the first checkout is open');
+    Domains::tick($pdo);
+    check((int) value("SELECT COUNT(*) FROM epp_jobs WHERE command = 'domain.renew'") === 0 && balance('2.3400'), 'Renewal has no registry write before verified payment');
+    $renewalEvent = sessionEvent($renewalPay, 1800);
+    signedEvent('checkout.session.completed', $renewalEvent);
+    signedEvent('checkout.session.async_payment_succeeded', $renewalEvent);
+    check(balance('20.3400'), 'Renewal payment credits the ledger once');
+    finishOrder($renewal, 'succeeded');
+    $renewalOrder = Domains::order($pdo, $customer, $renewal);
+    $renewalStep = $renewalOrder['data']['steps'][0];
+    check($renewalStep['command'] === 'domain.renew' && $renewalStep['params']['regperiod'] === 2
+        && $renewalStep['params']['domainname'] === 'direct.com' && balance('2.3400'),
+        'A paid renewal charges once for the reviewed term and the owned domain');
+    check(str_contains((string) request($reviewUrl)->getBody(), 'Domain renewed'), 'Successful renewal opens the managed domain');
+    Domains::tick($pdo);
+    $renewalSync = Domains::operations($pdo, $actor, null, $directDomain)[0]['data']['steps'][0];
+    Ledger::completeJob($pdo, $renewalSync['job_uuid'], 'rejected', [], 2400);
+    Domains::tick($pdo);
+    request('/orders/' . $alternative, ['action' => 'stripe']);
+    check(count($mock->checkouts) === $before, 'A stale expiry cannot fund another renewal after success, even when the refresh fails');
+
+    $transfer = Util::uuid();
+    $transferForm = ['key' => $transfer, 'action' => 'checkout', 'domains' => 'moving.com', 'auth_code' => 'Transfer,Secret'];
+    check(str_contains((string) request('/transfers')->getBody(), 'Review transfer'), 'Registrar transfers offer a direct checkout form');
+    check(request('/transfers', array_replace($transferForm, ['auth_code' => '']))->getStatusCode() === 422, 'Required transfer authorization is validated before payment');
+    check(request('/transfers', array_replace($transferForm, ['domains' => 'direct.com']))->getStatusCode() === 409, 'An already managed domain cannot be quoted for transfer');
+    check(request('/transfers', $transferForm)->getHeaderLine('Location') === '/orders/' . $transfer
+        && request('/transfers', $transferForm)->getHeaderLine('Location') === '/orders/' . $transfer, 'Transfer review is idempotent');
+    check(request('/transfers', array_replace($transferForm, ['auth_code' => 'Changed']))->getStatusCode() === 409,
+        'Reused transfer keys cannot replace the reviewed authorization code');
+    $transferPage = (string) request('/orders/' . $transfer)->getBody();
+    check(str_contains($transferPage, 'Domain transfer') && str_contains($transferPage, '7.0000 EUR')
+        && !str_contains($transferPage, 'Transfer,Secret'), 'Transfer review shows the configured price and omits the authorization code');
+    $transferPay = checkoutOrder($transfer);
+    $checkout = end($mock->checkouts)[0]['line_items'][0]['price_data'];
+    check($checkout['product_data']['name'] === 'Domain transfer' && $checkout['unit_amount'] === 700, 'Stripe checkout identifies the transfer');
+    Domains::tick($pdo);
+    check((int) value("SELECT COUNT(*) FROM domain_transfers WHERE domainname = 'moving.com'") === 0, 'Transfer is queued only after the webhook');
+    signedEvent('checkout.session.completed', sessionEvent($transferPay, 700));
+    Domains::tick($pdo);
+    $transferStep = Domains::order($pdo, $customer, $transfer)['data']['steps'][0];
+    $transferJob = $transferStep['job_uuid'];
+    check($transferStep['params']['authInfoPw'] === 'Transfer,Secret' && balance('2.3400', '7.0000'), 'Transfer preserves the auth code and reserves the full quoted amount');
+    $observation = ['code' => 1000, 'name' => 'moving.com', 'reID' => 'REGISTRAR', 'reDate' => gmdate('Y-m-d\TH:i:s\Z')];
+    Ledger::completeJob($pdo, $transferJob, 'pending', ['code' => 1001, 'trStatus' => 'pending', 'name' => 'moving.com'], 1001);
+    Domains::tick($pdo);
+    check(balance('2.3400', '7.0000') && Transfers::actions(Transfers::get($pdo, $actor, $transferJob)) === ['query', 'cancel']
+        && str_contains((string) request('/orders/' . $transfer)->getBody(), 'View transfer status'), 'Pending Stripe transfer retains its hold and remains manageable');
+    $transferRow = PanelData::rows($pdo, 'SELECT * FROM epp_jobs WHERE id = ?', [$transferJob])[0];
+    check(Lifecycle::settle($pdo, $transferRow, $observation + ['trStatus' => 'serverApproved'], 'REGISTRAR'), 'Existing registry reconciliation confirms the transfer');
+    Domains::tick($pdo);
+    check(balance('2.3400') && Domains::order($pdo, $customer, $transfer)['status'] === 'succeeded'
+        && str_contains((string) request('/orders/' . $transfer)->getBody(), 'Domain transferred'), 'Approved transfer settles and appears on the order page');
+    check(str_contains((string) request('/orders')->getBody(), 'Domain renewal')
+        && str_contains((string) request('/orders')->getBody(), 'Domain transfer'), 'Order history distinguishes purchases');
 
     $failed = order('taken-later.com');
     $failedPay = checkoutOrder($failed);
@@ -293,7 +370,7 @@ try {
 
     $repriced = order('repriced.com');
     $repricedPay = checkoutOrder($repriced);
-    $pdo->exec('UPDATE registry_prices SET amount = 12');
+    $pdo->exec("UPDATE registry_prices SET amount = 12 WHERE command = 'domain.create'");
     signedEvent('checkout.session.completed', sessionEvent($repricedPay, 1000));
     Domains::tick($pdo);
     check(Domains::order($pdo, $customer, $repriced)['status'] === 'rejected' && balance('12.3400'), 'A changed price neither charges extra nor loses the payment');
@@ -307,6 +384,25 @@ try {
     $mock->failCheckout = true;
     request('/orders/' . $expired, ['action' => 'stripe']);
     check(Domains::order($pdo, $customer, $expired)['status'] === 'review', 'Definitively invalid Checkout amount does not strand the order in payment');
+    $mock->failCheckout = false;
+    $cancelled = Util::uuid();
+    check(request('/transfers', array_replace($transferForm, ['key' => $cancelled, 'domains' => 'cancelled.com']))
+        ->getHeaderLine('Location') === '/orders/' . $cancelled, 'Another transfer can be reviewed');
+    $cancelledPay = checkoutOrder($cancelled);
+    signedEvent('checkout.session.completed', sessionEvent($cancelledPay, 700));
+    Domains::tick($pdo);
+    $cancelledJob = Domains::order($pdo, $customer, $cancelled)['data']['steps'][0]['job_uuid'];
+    Ledger::completeJob($pdo, $cancelledJob, 'pending', ['code' => 1001, 'trStatus' => 'pending'], 1001);
+    $cancelledRow = PanelData::rows($pdo, 'SELECT * FROM epp_jobs WHERE id = ?', [$cancelledJob])[0];
+    Lifecycle::settle($pdo, $cancelledRow, array_replace($observation, ['name' => 'cancelled.com', 'trStatus' => 'clientCancelled']), 'REGISTRAR');
+    Domains::tick($pdo);
+    check(balance('19.3400') && str_contains((string) request('/orders/' . $cancelled)->getBody(), 'Refund to original payment method'),
+        'Definitively cancelled transfer releases the hold and offers a refund');
+    request('/payments/' . $cancelledPay, ['action' => 'refund']);
+    signedEvent('refund.updated', refundEvent($cancelledPay, 'succeeded', 700));
+    check(balance('12.3400') && str_contains((string) request('/orders/' . $cancelled)->getBody(), 'Refunded to the original payment method'),
+        'Transfer refund returns funds through the existing settlement path');
+
     PanelSession::login(Auth::login($pdo, 'other', $password, '192.0.2.2'));
     check(request('/orders/' . $failed)->getStatusCode() === 404 && request('/payments/' . $deposit)->getStatusCode() === 404, 'Other accounts cannot read orders or payments');
     echo "PASS: $checks payment assertions\n";

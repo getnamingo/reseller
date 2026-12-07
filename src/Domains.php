@@ -38,7 +38,7 @@ final class Domains
         return $row;
     }
 
-    private static function locked(PDO $pdo, string $owner, callable $fn): mixed
+    public static function withAccountLock(PDO $pdo, string $owner, callable $fn): mixed
     {
         $lock = 'panel-domains:' . $owner;
         $stmt = $pdo->prepare('SELECT GET_LOCK(?, 0)'); $stmt->execute([$lock]);
@@ -83,7 +83,7 @@ final class Domains
         if ($domain !== null && $action === 'create') { throw new ApiException(422, 'invalid_action', 'Use the create-domain form.'); }
         $hashInput = $input; unset($hashInput['csrf'], $hashInput['key']);
         $hash = hash('sha256', Util::json([$hashInput, $domain['registry_id'] ?? null, $domain['object_name'] ?? null, $owner]));
-        return self::locked($pdo, $owner, function () use ($pdo, $actor, $input, $ip, $domain, $owner, $key, $hash, $action) {
+        return self::withAccountLock($pdo, $owner, function () use ($pdo, $actor, $input, $ip, $domain, $owner, $key, $hash, $action) {
             $existing = PanelData::rows($pdo, 'SELECT * FROM panel_domain_operations WHERE batch_id = ?', [$key]);
             if ($existing !== []) {
                 foreach ($existing as $row) {
@@ -96,12 +96,7 @@ final class Domains
                 DomainParams::authorizeStatusChange((int) $actor['role'], DomainParams::text($input, 'status'));
             }
             if ($action === 'renew' && $domain !== null) {
-                $info = self::info(self::operations($pdo, $actor, null, $domain));
-                $limit = self::renewalLimit($info['exDate'] ?? null, null, $domain['profile']);
-                if ($limit === null) { throw new ApiException(422, 'expiry_unavailable', 'Sync the domain to retrieve its expiry date before renewing.'); }
-                if (DomainParams::years($input) > $limit) {
-                    throw new ApiException(422, 'renewal_limit', 'The selected term exceeds the available renewal period. Sync the domain and choose a shorter term.');
-                }
+                self::renewalExpiry(self::operations($pdo, $actor, null, $domain), $domain['profile'], DomainParams::years($input));
             }
             if (str_starts_with($action, 'transfer-') && $domain !== null) {
                 Transfers::authorizeAction($pdo, $actor, $domain, $input, substr($action, 9));
@@ -121,7 +116,7 @@ final class Domains
                     if ($row['registry_id'] === null) { throw new ApiException(422, 'domain_unavailable', $route['reason']); }
                     $reg = PanelData::rows($pdo, 'SELECT profile FROM registries WHERE id = ?', [$row['registry_id']])[0];
                     $busy = PanelData::rows($pdo, "SELECT id FROM panel_domain_operations WHERE reseller_id = ? AND registry_id = ? AND domainname = ?
-                        AND status IN ('prepared','queued','processing','pending','unknown') LIMIT 1", [$owner, $row['registry_id'], $row['domainname']]);
+                        AND status IN ('checkout','prepared','queued','processing','pending','unknown') LIMIT 1", [$owner, $row['registry_id'], $row['domainname']]);
                     $steps = str_starts_with($action, 'transfer-')
                         ? Transfers::plan($reg['profile'], substr($action, 9), $row['domainname'], $input)
                         : DomainParams::plan($reg['profile'], $action, $row['domainname'], $input);
@@ -151,17 +146,25 @@ final class Domains
         return (int) $actor['role'] === 1 && Config::get('PLATFORM_MODE') === 'registrar';
     }
 
-    public static function prepareOrder(PDO $pdo, array $actor, array $input): string
+    public static function prepareOrder(PDO $pdo, array $actor, array $input, ?array $domain = null): string
     {
         $id = DomainParams::text($input, 'key');
         if (!Util::isUuid($id)) {
-            throw new ApiException(422, 'invalid_key', 'Reload the registration form before submitting.');
+            throw new ApiException(422, 'invalid_key', 'Reload the form before submitting an order.');
         }
-        $name = Ownership::name(DomainParams::text($input, 'domains'), 'domain');
+        $action = $input['action'] ?? 'create';
+        if (!self::checkoutEnabled($actor) || !in_array($action, ['create', 'renew', 'transfer-request'], true)
+            || ($action === 'renew') !== ($domain !== null)) {
+            throw new ApiException(422, 'invalid_action', 'Choose an available domain purchase.');
+        }
+        $name = Ownership::name($domain['object_name'] ?? DomainParams::text($input, 'domains'), 'domain');
         $owner = $actor['id'];
         unset($input['csrf']);
-        $hash = hash('sha256', Util::canonicalJson($input));
-        return self::locked($pdo, $owner, static function () use ($pdo, $actor, $input, $id, $name, $owner, $hash): string {
+        // Preserve existing registration keys and protect transfer codes in new request fingerprints.
+        $hash = $action === 'create'
+            ? hash('sha256', Util::canonicalJson($input))
+            : bin2hex(Crypto::hmac(Util::canonicalJson([$input, $domain['registry_id'] ?? null, $name])));
+        return self::withAccountLock($pdo, $owner, static function () use ($pdo, $actor, $input, $id, $name, $owner, $hash, $action, $domain): string {
             $existing = PanelData::rows($pdo, 'SELECT reseller_id, request_hash, order_price FROM panel_domain_operations WHERE id = ?', [$id])[0] ?? null;
             if ($existing !== null) {
                 if ($existing['reseller_id'] !== $owner || $existing['order_price'] === null || !hash_equals($existing['request_hash'], $hash)) {
@@ -169,26 +172,36 @@ final class Domains
                 }
                 return $id;
             }
-            $route = PanelData::checkRoutes($pdo, $owner, [$name])[0];
-            $registry = $route['registry_id'] ?? throw new ApiException(422, 'domain_unavailable', $route['reason']);
-            $profile = PanelData::rows($pdo, 'SELECT profile FROM registries WHERE id = ?', [$registry])[0]['profile'];
-            $years = DomainParams::years($input);
-            if ($years > 1 && in_array($profile, ['LV', 'NO'], true)) {
-                throw new ApiException(422, 'unsupported_period', 'This registry supports one-year registrations.');
+            $registry = $domain['registry_id'] ?? null;
+            if ($registry === null) {
+                $route = PanelData::checkRoutes($pdo, $owner, [$name])[0];
+                $registry = $route['registry_id'] ?? throw new ApiException(422, 'domain_unavailable', $route['reason']);
             }
-            $steps = DomainParams::plan($profile, 'create', $name, $input);
-            // A successful order schedules its info refresh as a separate operation.
-            array_pop($steps);
-            [$price, $currency] = Ledger::price($pdo, $registry, $owner, 'domain.create',
-                ['domainname' => $name, 'period' => $years], $actor['currency']);
+            $profile = self::orderProfile($pdo, $registry, $owner);
+            $years = DomainParams::years($input);
+            $steps = $action === 'transfer-request'
+                ? Transfers::plan($profile, 'request', $name, $input, DomainParams::text($input, 'auth_code'))
+                : DomainParams::plan($profile, $action, $name, $input);
+            if ($action !== 'transfer-request') {
+                // Completed purchases schedule the info refresh as a separate operation.
+                array_pop($steps);
+            }
+            $step = $steps[array_key_last($steps)];
+            $expiry = self::checkOrderTarget($pdo, $action, $owner, $registry, $profile, $step);
+            [$price, $currency] = Ledger::price($pdo, $registry, $owner, $step['command'], $step['params'], $actor['currency']);
             if ($currency !== $actor['currency']) {
                 throw new ApiException(409, 'currency_mismatch', 'The domain price currency must match your wallet.');
             }
             $purchaseBilling = $price === '0.0000' ? null : Invoices::purchaseBilling($pdo, $owner);
             self::throttle($pdo, $owner);
-            $check = Ledger::createJob($pdo, $owner, $registry, 'domain.check', 'order-check-' . $id, ['domains' => [$name]]);
-            $data = ['action' => 'create', 'steps' => $steps, 'message' => '', 'check' => $check['job_id'],
-                'years' => $years, 'purchase_billing' => $purchaseBilling];
+
+            $data = ['action' => $action, 'steps' => $steps, 'message' => '', 'years' => $years, 'purchase_billing' => $purchaseBilling];
+            if ($action === 'create') {
+                $check = Ledger::createJob($pdo, $owner, $registry, 'domain.check', 'order-check-' . $id, ['domains' => [$name]]);
+                $data['check'] = $check['job_id'];
+            } elseif ($action === 'renew') {
+                $data['expiry'] = $expiry;
+            }
             [$nonce, $cipher] = Crypto::encrypt(Util::json($data), 'panel-domain:' . $id);
             $pdo->prepare("INSERT INTO panel_domain_operations
                 (id, batch_id, reseller_id, registry_id, domainname, request_hash, status, data_nonce, data_cipher, order_price, order_currency)
@@ -198,12 +211,91 @@ final class Domains
         });
     }
 
+    private static function orderProfile(PDO $pdo, string $registry, string $owner): string
+    {
+        $row = PanelData::rows($pdo, 'SELECT r.profile FROM registries r JOIN reseller_registries a ON a.registry_id = r.id
+            WHERE r.id = ? AND a.reseller_id = ? AND r.enabled = 1 AND a.enabled = 1', [$registry, $owner])[0] ?? null;
+        return $row['profile'] ?? throw new ApiException(404, 'registry_not_found', 'This registry is unavailable for your account.');
+    }
+
+    private static function checkOrderTarget(PDO $pdo, string $action, string $owner, string $registry, string $profile, array $step): ?string
+    {
+        $params = $step['params'];
+        $name = $params['domainname'];
+        Access::domains($pdo, $registry, $owner, $step['command'], $params);
+        Ownership::validateOperation($profile, $step['command'], $params);
+
+        $busy = PanelData::rows($pdo, "SELECT id FROM panel_domain_operations WHERE reseller_id = ? AND registry_id = ? AND domainname = ?
+            AND status IN ('checkout','prepared','queued','processing','pending','unknown') LIMIT 1", [$owner, $registry, $name]);
+        if ($busy !== []) {
+            throw new ApiException(409, 'domain_busy', 'An existing checkout or operation for this domain must finish first.');
+        }
+        if ($action === 'create') {
+            return null;
+        }
+        if ($action === 'transfer-request') {
+            if (PanelData::rows($pdo, "SELECT 1 FROM object_ownership WHERE registry_id = ? AND object_type = 'domain' AND object_name = ?", [$registry, $name])) {
+                throw new ApiException(409, 'transfer_unavailable', 'This domain is already managed or has a registry operation in progress.');
+            }
+            return null;
+        }
+
+        $actor = ['id' => $owner, 'role' => 1];
+        $domain = self::owned($pdo, $actor, $registry, $name);
+        if (!$domain['active'] || $domain['job_id'] !== null || $domain['domain_state'] === 'deleted') {
+            throw new ApiException(409, 'renewal_unavailable', 'This domain cannot be renewed in its current state.');
+        }
+        $operations = self::operations($pdo, $actor, null, $domain);
+        $expiry = self::renewalExpiry($operations, $profile, $params['regperiod']);
+        foreach ($operations as $operation) {
+            if ($operation['status'] === 'succeeded' && ($operation['data']['expiry'] ?? null) === $expiry) {
+                throw new ApiException(409, 'expiry_unavailable', 'Sync the domain to retrieve its updated expiry date before renewing again.');
+            }
+        }
+        return $expiry;
+    }
+
+    private static function renewalExpiry(array $operations, string $profile, int $years): string
+    {
+        $expiry = self::info($operations)['exDate'] ?? null;
+        $limit = self::renewalLimit($expiry, null, $profile);
+        if ($limit === null) {
+            throw new ApiException(422, 'expiry_unavailable', 'Sync the domain to retrieve its expiry date before renewing.');
+        }
+        if ($years > $limit) {
+            throw new ApiException(422, 'renewal_limit', 'The selected term exceeds the available renewal period. Sync the domain and choose a shorter term.');
+        }
+        return $expiry;
+    }
+
+    public static function orderLabel(string $action): string
+    {
+        return match ($action) {
+            'renew' => 'Domain renewal',
+            'transfer-request' => 'Domain transfer',
+            default => 'Domain registration',
+        };
+    }
+
+    public static function orders(PDO $pdo, string $owner): array
+    {
+        $rows = PanelData::rows($pdo, 'SELECT id, domainname, order_price, order_currency, status, created_at, data_nonce, data_cipher
+            FROM panel_domain_operations WHERE reseller_id = ? AND order_price IS NOT NULL
+            ORDER BY created_at DESC, id DESC LIMIT 50', [$owner]);
+        return array_map(static function (array $row): array {
+            $order = self::decode($row);
+            $order['label'] = self::orderLabel($order['data']['action']);
+            unset($order['data']);
+            return $order;
+        }, $rows);
+    }
+
     public static function order(PDO $pdo, string $owner, string $id, bool $lock = false): array
     {
         $row = PanelData::rows($pdo, 'SELECT o.* FROM panel_domain_operations o
             WHERE o.id = ? AND o.reseller_id = ? AND o.order_price IS NOT NULL' . ($lock ? ' FOR UPDATE' : ''), [$id, $owner])[0] ?? null;
         if ($row === null) {
-            throw new ApiException(404, 'order_not_found', 'Registration order was not found.');
+            throw new ApiException(404, 'order_not_found', 'Domain order was not found.');
         }
         return self::decode($row);
     }
@@ -212,6 +304,9 @@ final class Domains
     {
         if (strtotime($order['created_at'] . ' UTC') < time() - 1200) {
             return 'expired';
+        }
+        if ($order['data']['action'] !== 'create') {
+            return 'available';
         }
         $check = Ledger::fetchJob($pdo, $order['data']['check'], $order['reseller_id']);
         if ($check['status'] === 'succeeded') {
@@ -231,28 +326,39 @@ final class Domains
             throw new ApiException(409, 'order_unavailable', 'The order is no longer payable. Check the order status or request a fresh quote.');
         }
 
-        $params = ['domainname' => $order['domainname'], 'period' => $order['data']['years']];
-        Access::domains($pdo, $order['registry_id'], $order['reseller_id'], 'domain.create', $params);
-        [$price, $currency] = Ledger::price($pdo, $order['registry_id'], $order['reseller_id'], 'domain.create', $params, $order['order_currency']);
+        $owner = $order['reseller_id'];
+        $registry = $order['registry_id'];
+        $action = $order['data']['action'];
+        $steps = $order['data']['steps'];
+        $step = $steps[array_key_last($steps)];
+        $profile = self::orderProfile($pdo, $registry, $owner);
+        CommandCatalog::validateParams($step['command'], $step['params'], $profile);
+        $expiry = self::checkOrderTarget($pdo, $action, $owner, $registry, $profile, $step);
+        if ($action === 'renew' && $expiry !== $order['data']['expiry']) {
+            throw new ApiException(409, 'expiry_changed', 'The domain expiry changed. Request a new renewal quote.');
+        }
+        [$price, $currency] = Ledger::price($pdo, $registry, $owner, $step['command'], $step['params'], $order['order_currency']);
         if ($price !== $order['order_price'] || $currency !== $order['order_currency']) {
-            throw new ApiException(409, 'price_changed', 'The registration price changed. Request a new quote.');
+            throw new ApiException(409, 'price_changed', 'The domain price changed. Request a new quote.');
         }
     }
 
     public static function payOrderFromWallet(PDO $pdo, string $owner, string $id): void
     {
-        $order = self::order($pdo, $owner, $id);
-        if (in_array($order['status'], self::ACTIVE, true) || $order['status'] === 'succeeded') {
-            return;
-        }
-        self::requireReviewable($pdo, $order);
-        $start = $pdo->prepare("UPDATE panel_domain_operations o JOIN wallets w ON w.reseller_id = o.reseller_id
-            SET o.status = 'prepared' WHERE o.id = ? AND o.status = 'review' AND w.currency = o.order_currency
-                AND w.available_balance >= o.order_price");
-        $start->execute([$id]);
-        if ($start->rowCount() !== 1) {
-            throw new ApiException(409, 'wallet_checkout_unavailable', 'Check your wallet balance and current order status before continuing.');
-        }
+        self::withAccountLock($pdo, $owner, static function () use ($pdo, $owner, $id): void {
+            $order = self::order($pdo, $owner, $id);
+            if (in_array($order['status'], self::ACTIVE, true) || $order['status'] === 'succeeded') {
+                return;
+            }
+            self::requireReviewable($pdo, $order);
+            $start = $pdo->prepare("UPDATE panel_domain_operations o JOIN wallets w ON w.reseller_id = o.reseller_id
+                SET o.status = 'prepared' WHERE o.id = ? AND o.status = 'review' AND w.currency = o.order_currency
+                    AND w.available_balance >= o.order_price");
+            $start->execute([$id]);
+            if ($start->rowCount() !== 1) {
+                throw new ApiException(409, 'wallet_checkout_unavailable', 'Check your wallet balance and current order status before continuing.');
+            }
+        });
     }
 
     private static function followup(PDO $pdo, string $owner, string $registry, string $name, array $step): bool
@@ -304,7 +410,7 @@ final class Domains
                     self::throttle($pdo, $actor['id']);
                     $quote = null;
                     if (($row['order_price'] ?? null) !== null) {
-                        $quote = ['amount' => str_starts_with($step['command'], 'domain.create') ? $row['order_price'] : '0.0000',
+                        $quote = ['amount' => $i === array_key_last($row['data']['steps']) ? $row['order_price'] : '0.0000',
                             'currency' => $row['order_currency']];
                         if (array_key_exists('purchase_billing', $row['data'])) {
                             $quote['purchase_billing'] = $row['data']['purchase_billing'];
@@ -407,7 +513,7 @@ final class Domains
         // Bound a page request; saved plans beyond this window remain resumable.
         $rows = PanelData::rows($pdo, 'SELECT * FROM panel_domain_operations WHERE ' . $where . ' ORDER BY updated_at, id LIMIT 50', $args);
         foreach ($rows as $row) {
-            self::locked($pdo, $row['reseller_id'], function () use ($pdo, $row, $actor) {
+            self::withAccountLock($pdo, $row['reseller_id'], function () use ($pdo, $row, $actor) {
                 // Read again after acquiring the lock; another request may already have advanced it.
                 $current = PanelData::rows($pdo, 'SELECT * FROM panel_domain_operations WHERE id = ?', [$row['id']])[0];
                 self::advance($pdo, self::decode($current), $actor);
@@ -423,7 +529,7 @@ final class Domains
             WHERE status IN ('prepared','queued','processing','pending','unknown') ORDER BY updated_at, id LIMIT 50");
         foreach ($rows as $row) {
             try {
-                self::locked($pdo, $row['reseller_id'], function () use ($pdo, $row) {
+                self::withAccountLock($pdo, $row['reseller_id'], function () use ($pdo, $row) {
                     $current = PanelData::rows($pdo, 'SELECT * FROM panel_domain_operations WHERE id = ?', [$row['id']])[0];
                     self::advance($pdo, self::decode($current), ['id' => $row['reseller_id'], 'role' => 1]);
                 });

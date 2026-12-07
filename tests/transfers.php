@@ -178,8 +178,9 @@ try {
     }
     check(count(Transfers::listing($pdo,$admin,1)['rows'])===50 && Transfers::listing($pdo,$admin,1)['next'],'Transfers paginate');
     $pdo->exec('DROP TABLE domain_transfers');
-    $pdo->exec(file_get_contents(dirname(__DIR__).'/database/008_transfers.sql'));
-    $pdo->exec(file_get_contents(dirname(__DIR__).'/database/008_transfers.sql'));
+    $schema = file_get_contents(dirname(__DIR__).'/database/schema.sql');
+    $pdo->exec($schema);
+    $pdo->exec($schema);
     Transfers::backfill($pdo); Transfers::backfill($pdo);
     check(value("SELECT COUNT(*) FROM domain_transfers WHERE direction='incoming'")==='3','Upgrade backfills request history idempotently');
     check(value("SELECT active FROM object_ownership WHERE object_name='private.com'")==='1','History backfill never changes present-day ownership');

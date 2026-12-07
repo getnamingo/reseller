@@ -12,7 +12,7 @@ In this guide:
 - [Pricing in the control panel](#pricing-in-the-control-panel)
 - [Registration and password recovery](#registration-and-password-recovery)
 - [Reseller account and access](#reseller-account-and-access)
-- [Stripe payments and registration orders](#stripe-payments-and-registration-orders)
+- [Stripe payments and domain orders](#stripe-payments-and-domain-orders)
 - [Deposit and job administration](#deposit-and-job-administration)
 - [Managing registries, TLDs and permissions](#managing-registries-tlds-and-permissions)
 - [Managing resellers](#managing-resellers)
@@ -191,7 +191,7 @@ retains registry UUID/profile and all registry/access/TLD permission flags. Both
 are scoped to the signed-in reseller and remain read-only. The separate Access menu
 item is removed, and `/access` redirects to `/account` for existing bookmarks.
 
-### Stripe payments and registration orders
+### Stripe payments and domain orders
 
 The Wallet page offers Stripe Checkout in both modes when Stripe is configured.
 Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in `.env`. `STRIPE_CURRENCIES` lists
@@ -216,15 +216,24 @@ Returning from Checkout only displays payment status. Stripe Checkout starts wit
 card payments. If Stripe rejects an amount or the precision cannot be represented
 exactly, use a wallet top-up and pay with wallet credit.
 
-In registrar mode, **Domains → Register domain** creates a single-domain order
-and requests a free availability check. Review the term and configured price once
-availability is confirmed. The quote is valid for 20 minutes to begin checkout.
-Pay with sufficient wallet credit or pay the full order amount with Stripe. The
-verified payment credits the wallet and releases the order to the existing EPP
-worker in one transaction. The worker charges the reviewed price through the
-existing wallet hold. A price change or definitive registration failure releases
-the order funds back to the wallet. An uncertain registry result retains its hold
-until reconciliation.
+In registrar mode, customers can review and pay for one domain at a time.
+
+- **Domains → Register domain** asks the registry to confirm availability.
+- **Domains → Renew** quotes a term against the latest synced expiry date.
+- **Transfers → Transfer a domain** quotes an incoming transfer. Supply an authorization
+  code and any additional fields required by the registry. Use **Transfers** to follow
+  pending requests or cancel where supported.
+
+The review shows the configured price and is valid for 20 minutes to start
+checkout. Pay the full amount by card via Stripe or use sufficient existing
+credit. The verified payment credits the wallet and releases the order to the
+EPP worker in one transaction. The worker uses the existing ledger hold and
+rechecks the quoted price before queueing the registry write. A price change or
+definitive registry rejection leaves the payment available as wallet credit.
+An uncertain or pending registry result retains its hold until reconciliation.
+
+Bulk transfers use the existing prepaid workflow, as do domain operations in
+reseller mode and administration.
 
 A definitively failed, directly paid order offers a refund to the original
 payment method while the payment amount remains available in the wallet.
