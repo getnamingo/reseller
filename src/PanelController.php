@@ -683,7 +683,8 @@ final class PanelController
         if ($batch !== null && (!is_string($batch) || !Util::isUuid($batch))) { throw new ApiException(422, 'invalid_batch', 'Invalid operation reference.'); }
         $active = Domains::refresh($this->pdo, $actor, $batch);
         $ops = Domains::operations($this->pdo, $actor, $batch, $domain);
-        if ($domain !== null && $ops === [] && $batch === null && $domain['active'] && $domain['job_id'] === null) {
+        if ($domain !== null && $batch === null && $domain['active'] && $domain['job_id'] === null
+            && Domains::needsInitialSync($ops)) {
             Domains::submit($this->pdo, $actor, ['key' => Util::uuid(), 'action' => 'sync'], $ip, $domain);
             $ops = Domains::operations($this->pdo, $actor, null, $domain);
         }

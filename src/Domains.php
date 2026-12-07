@@ -61,6 +61,16 @@ final class Domains
             ->execute([$row['status'], $nonce, $cipher, $row['id']]);
     }
 
+    private static function insertOperation(PDO $pdo, array $row): void
+    {
+        [$nonce, $cipher] = Crypto::encrypt(Util::json($row['data']), 'panel-domain:' . $row['id']);
+        $pdo->prepare('INSERT INTO panel_domain_operations
+            (id, batch_id, reseller_id, registry_id, domainname, request_hash, status, data_nonce, data_cipher)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$row['id'], $row['batch_id'], $row['reseller_id'], $row['registry_id'], $row['domainname'],
+                $row['request_hash'], $row['status'], $nonce, $cipher]);
+    }
+
     public static function submit(PDO $pdo, array $actor, array $input, string $ip, ?array $domain = null): string
     {
         $key = $input['key'] ?? null;
@@ -126,9 +136,7 @@ final class Domains
             $pdo->beginTransaction();
             try {
                 foreach ($prepared as $row) {
-                    [$nonce, $cipher] = Crypto::encrypt(Util::json($row['data']), 'panel-domain:' . $row['id']);
-                    $pdo->prepare('INSERT INTO panel_domain_operations (id, batch_id, reseller_id, registry_id, domainname, request_hash, status, data_nonce, data_cipher) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-                        ->execute([$row['id'], $key, $owner, $row['registry_id'], $row['domainname'], $hash, $row['status'], $nonce, $cipher]);
+                    self::insertOperation($pdo, $row);
                 }
                 $pdo->commit();
             } catch (\Throwable $e) { if ($pdo->inTransaction()) { $pdo->rollBack(); } throw $e; }
@@ -169,7 +177,7 @@ final class Domains
                 throw new ApiException(422, 'unsupported_period', 'This registry supports one-year registrations.');
             }
             $steps = DomainParams::plan($profile, 'create', $name, $input);
-            // The create result decides the order. The domain page handles later info refreshes.
+            // A successful order schedules its info refresh as a separate operation.
             array_pop($steps);
             [$price, $currency] = Ledger::price($pdo, $registry, $owner, 'domain.create',
                 ['domainname' => $name, 'period' => $years], $actor['currency']);
@@ -338,8 +346,42 @@ final class Domains
         if (($row['data']['action'] ?? '') === 'delete' && ($row['data']['steps'][0]['status'] ?? '') === 'succeeded') {
             $row['status'] = 'succeeded';
         }
-        self::save($pdo, $row);
+        if (($row['order_price'] ?? null) !== null && $row['status'] === 'succeeded') {
+            self::completeOrderWithRefresh($pdo, $row);
+        } else {
+            self::save($pdo, $row);
+        }
         return $row;
+    }
+
+    private static function completeOrderWithRefresh(PDO $pdo, array $order): void
+    {
+        $id = Util::uuid();
+        $name = $order['domainname'];
+        $sync = [
+            'id' => $id,
+            'batch_id' => $id,
+            'reseller_id' => $order['reseller_id'],
+            'registry_id' => $order['registry_id'],
+            'domainname' => $name,
+            'request_hash' => hash('sha256', Util::json([['action' => 'sync'], $order['registry_id'], $name, $order['reseller_id']])),
+            'status' => 'prepared',
+            'data' => ['action' => 'sync', 'message' => '', 'steps' => [
+                ['command' => 'domain.info', 'params' => ['domainname' => $name], 'job_uuid' => null, 'status' => 'prepared'],
+            ]],
+        ];
+        $pdo->beginTransaction();
+        try {
+            // Commit the successful order and its durable follow-up together under the account lock.
+            self::save($pdo, $order);
+            self::insertOperation($pdo, $sync);
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
     }
 
     private static function throttle(PDO $pdo, string $actor): void
@@ -393,6 +435,20 @@ final class Domains
         if ($batch !== null) { $where .= ' AND batch_id = ?'; $args[] = $batch; }
         if ($domain !== null) { $where .= ' AND reseller_id = ? AND registry_id = ? AND domainname = ?'; array_push($args, $domain['reseller_id'], $domain['registry_id'], $domain['object_name']); }
         return array_map([self::class, 'decode'], PanelData::rows($pdo, 'SELECT * FROM panel_domain_operations WHERE ' . $where . ' ORDER BY created_at DESC, id DESC LIMIT 50', $args));
+    }
+
+    public static function needsInitialSync(array $operations): bool
+    {
+        if ($operations === []) { return true; }
+        $completedOrder = false;
+        foreach ($operations as $op) {
+            if (in_array($op['status'], self::ACTIVE, true)
+                || in_array('domain.info', array_column($op['data']['steps'], 'command'), true)) {
+                return false;
+            }
+            $completedOrder = $completedOrder || (($op['order_price'] ?? null) !== null && $op['status'] === 'succeeded');
+        }
+        return $completedOrder;
     }
 
     public static function info(array $operations): array

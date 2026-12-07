@@ -221,6 +221,24 @@ try {
     check(request('/orders/' . $walletOrder, ['action' => 'wallet'])->getStatusCode() === 303, 'Customer can buy directly with existing wallet credit');
     finishOrder($walletOrder, 'succeeded');
     check(balance('2.3400') && Domains::order($pdo, $customer, $walletOrder)['status'] === 'succeeded', 'Successful wallet-funded order charges the existing ledger');
+    $actor = ['id' => $customer, 'role' => 1];
+    Domains::tick($pdo);
+    $walletDomain = Domains::owned($pdo, $actor, $registry, 'wallet.com');
+    $walletOps = Domains::operations($pdo, $actor, null, $walletDomain);
+    $walletSync = $walletOps[0];
+    check($walletSync['data']['action'] === 'sync' && $walletSync['status'] === 'queued',
+        'The worker queues a separate info refresh without a domain page visit');
+    Ledger::completeJob($pdo, $walletSync['data']['steps'][0]['job_uuid'], 'rejected', ['message' => 'Info temporarily unavailable'], 2400);
+    Domains::tick($pdo);
+    check(Domains::order($pdo, $customer, $walletOrder)['status'] === 'succeeded' && balance('2.3400'),
+        'An info refresh rejection cannot fail the order or alter its wallet charge');
+    check(!Domains::needsInitialSync(Domains::operations($pdo, $actor, null, $walletDomain)),
+        'An attempted refresh prevents another automatic lookup on each visit');
+
+    $pdo->prepare('DELETE FROM panel_domain_operations WHERE id = ?')->execute([$walletSync['id']]);
+    check(request('/domains/' . $registry . '/wallet.com')->getStatusCode() === 200
+        && (int) value("SELECT COUNT(*) FROM panel_domain_operations WHERE domainname = 'wallet.com' AND order_price IS NULL") === 1,
+        'Opening a domain registered before this change queues its missing refresh');
 
     $unavailable = order('unavailable.com', false);
     $before = count($mock->checkouts);
@@ -235,12 +253,34 @@ try {
     check(signedEvent('checkout.session.completed', sessionEvent($pay, 1000))->getStatusCode() === 204 && balance('12.3400'), 'Order payment credits wallet before EPP work');
     finishOrder($direct, 'succeeded');
     check(balance('2.3400') && (int) value("SELECT COUNT(*) FROM object_ownership WHERE object_name = 'direct.com' AND active = 1") === 1, 'Paid order uses the existing domain registration job');
+    Domains::tick($pdo);
+    $directDomain = Domains::owned($pdo, $actor, $registry, 'direct.com');
+    $directOps = Domains::operations($pdo, $actor, null, $directDomain);
+    $directInfo = $directOps[0]['data']['steps'][0];
+    check($directInfo['command'] === 'domain.info' && $directInfo['status'] === 'queued',
+        'Stripe-funded orders also queue the info refresh');
+    $expiry = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->modify('+1 year')->format('Y-m-d');
+    $_ENV['DNS_PROVIDER'] = 'Bunny';
+    $_ENV['DNS_NAMESERVERS'] = 'ns1.example.net,ns2.example.net';
+    Ledger::completeJob($pdo, $directInfo['job_uuid'], 'succeeded', [
+        'name' => 'direct.com', 'exDate' => $expiry, 'ns' => ['ns1.example.net', 'ns2.example.net'],
+    ], 1000);
+    Domains::tick($pdo);
+    Domains::tick($pdo);
+    $domainHtml = (string) request('/domains/' . $registry . '/direct.com')->getBody();
+    check(str_contains($domainHtml, $expiry) && str_contains($domainHtml, 'Renew at configured price')
+        && str_contains($domainHtml, '/dns/' . $registry . '/direct.com'),
+        'The registry snapshot populates expiry, renewal and managed DNS controls');
+    check((int) value("SELECT COUNT(*) FROM panel_domain_operations WHERE domainname = 'direct.com' AND order_price IS NULL") === 1,
+        'Repeated worker ticks and page visits leave only one post-registration refresh');
     check(signedEvent('checkout.session.completed', sessionEvent($pay, 1000))->getStatusCode() === 204 && balance('2.3400'), 'Webhook replay cannot restart or recredit completed order');
 
     $failed = order('taken-later.com');
     $failedPay = checkoutOrder($failed);
     signedEvent('checkout.session.completed', sessionEvent($failedPay, 1000));
     finishOrder($failed, 'rejected');
+    check((int) value("SELECT COUNT(*) FROM panel_domain_operations WHERE domainname = 'taken-later.com' AND order_price IS NULL") === 0,
+        'A rejected registration never schedules a registry-info refresh');
     check(balance('12.3400') && str_contains((string) request('/orders/' . $failed)->getBody(), 'Refund to original payment method'), 'Definitive rejection releases funds and offers original-payment refund');
     request('/payments/' . $failedPay, ['action' => 'refund']);
     check(count($mock->refunds) === 1 && balance('2.3400', '10.0000'), 'Pending refund reserves credit before contacting Stripe');
