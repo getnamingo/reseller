@@ -4,7 +4,7 @@
 <div class="row"><div class="col-md-6"><label class="form-label mb-3">Registry / TLD<select class="form-select" name="zone" required><option value="">Choose a TLD</option>{% for zone in price_zones %}<option value="{{ zone.registry_id }}:{{ zone.tld }}">{{ zone.registry }} — .{{ zone.tld }}</option>{% endfor %}</select></label></div>
 <div class="col-md-3"><label class="form-label mb-3">Price scope<input class="form-control" name="scope" list="price-scopes" value="global" required aria-describedby="price-scope-help"></label>
 <datalist id="price-scopes"><option value="global">Global defaults</option>{% for item in resellers %}<option value="{{ item.id }}">{{ item.username }} override</option>{% endfor %}</datalist>
-<p id="price-scope-help" class="form-hint">Choose a suggestion, or paste any reseller UUID. Suggestions show up to 500 accounts; use global for default prices.</p></div>
+<p id="price-scope-help" class="form-hint">{{ labels.price_scope_help }}</p></div>
 <div class="col-md-3"><label class="form-label mb-3">Currency<input class="form-control" name="currency" pattern="[A-Za-z]{3}" maxlength="3" placeholder="EUR" required></label></div></div>
 {% include 'partials/price_fields.twig' %}
 <p class="text-secondary">Registration includes DNSSEC at the same price. Only incoming transfer requests are priced; transfer query, cancel, approve and reject are always free.</p>

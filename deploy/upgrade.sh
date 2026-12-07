@@ -104,6 +104,9 @@ apply_upgrade() {
   MIGRATION_GRANTED=1
   setup_invoicing
   manage migrate
+  if ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?PLATFORM_MODE[[:space:]]*=' "$APP_DIR/.env"; then
+    printf '\nPLATFORM_MODE=reseller\n' >> "$APP_DIR/.env"
+  fi
   add_dns_env_defaults "$APP_DIR/.env" "$APP_DIR/.env.example"
   revoke_migration
   install -m 0644 "$APP_DIR/deploy/namingo-reseller-api.service" "$UNIT_FILE"

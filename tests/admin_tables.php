@@ -17,7 +17,7 @@
 
 declare(strict_types=1);
 use GuzzleHttp\Client;
-use Namingo\ResellerApi\{Admin, Auth, CommandCatalog, Ledger, PanelApi, PanelController, PanelSession, Util};
+use Namingo\ResellerApi\{Admin, Auth, CommandCatalog, InvoiceDocument, Ledger, PanelApi, PanelController, PanelSession, Util};
 use Nyholm\Psr7\{Response, ServerRequest};
 use Slim\Views\Twig;
 require dirname(__DIR__) . '/vendor/autoload.php';
@@ -72,8 +72,36 @@ try {
             foreach ($command === 'domain.restore' ? [0] : range(1, 10) as $period) { Admin::savePrice($pdo, $registry, $scope, $command, 'com', $period, '10', 'EUR'); }
         }
     }
-    $panel = new PanelController($pdo, Twig::create(dirname(__DIR__) . '/panel/views', ['cache' => false, 'autoescape' => 'html']), new PanelApi(new Client()));
+    $view = Twig::create(dirname(__DIR__) . '/panel/views', ['cache' => false, 'autoescape' => 'html']);
+    $api = new PanelApi(new Client());
+    unset($_ENV['PLATFORM_MODE'], $_SERVER['PLATFORM_MODE']);
+    putenv('PLATFORM_MODE');
+    $panel = new PanelController($pdo, $view, $api);
+    check(str_contains(html('/login'), 'Reseller panel'), 'Missing platform mode uses reseller branding');
+    foreach (['reseller' => 'Reseller panel', '' => 'Reseller panel', 'unexpected' => 'Reseller panel', 'registrar' => 'Customer panel'] as $mode => $label) {
+        $_ENV['PLATFORM_MODE'] = $mode;
+        $panel = new PanelController($pdo, $view, $api);
+        check(str_contains(html('/login'), $label), "Login branding for mode '{$mode}'");
+    }
+    $_ENV['PLATFORM_MODE'] = 'reseller';
+    $panel = new PanelController($pdo, $view, $api);
     PanelSession::login(Auth::login($pdo, 'admin', $password, '127.0.0.1'));
+    $resellerList = html('/admin/resellers');
+    check(str_contains($resellerList, '>Resellers</h1>') && str_contains($resellerList, '>Add reseller<'), 'Reseller list and add labels');
+    check(str_contains($resellerList, '>Registrar administration<'), 'Registrar administration in reseller mode');
+    check(str_contains(html('/admin/prices'), '>Wholesale prices</h1>'), 'Reseller admin pricing heading');
+
+    $_ENV['PLATFORM_MODE'] = 'registrar';
+    $panel = new PanelController($pdo, $view, $api);
+    $customerList = html('/admin/resellers');
+    check(str_contains($customerList, '>Customers</h1>') && str_contains($customerList, '>Add customer<'), 'Customer list and add labels');
+    check(str_contains($customerList, '>Registrar administration<'), 'Registrar administration in registrar mode');
+    check(str_contains($customerList, 'href="/admin/resellers/' . $reseller . '"'), 'Customer list links to existing accounts');
+    check(str_contains(html('/admin/resellers/' . $reseller), 'Manage customer: reseller'), 'Customer edit uses the existing account');
+    check(str_contains(html('/admin/prices'), '>Domain prices</h1>'), 'Registrar admin pricing heading');
+
+    $_ENV['PLATFORM_MODE'] = 'reseller';
+    $panel = new PanelController($pdo, $view, $api);
     for ($i = 0; $i < 51; ++$i) {
         $zone = sprintf('zone%02d', $i);
         $pdo->prepare('INSERT INTO registry_tlds (registry_id, tld) VALUES (?, ?)')->execute([$registry, $zone]);
@@ -123,6 +151,15 @@ try {
     check(request('/admin/deposits?page=2', 'POST', ['action' => 'deposit.reject', 'id' => $pageDeposit, 'confirmed' => '1'])->getHeaderLine('Location') === '/admin/deposits?page=2', 'Deposit action preserves page');
     check(request('/admin/jobs?page=2', 'POST', ['action' => 'job.resolve', 'resolution' => 'release', 'id' => $processing, 'confirmed' => '1'])->getHeaderLine('Location') === '/admin/jobs?page=2', 'Job action preserves page');
     PanelSession::login(Auth::login($pdo, 'reseller', $password, '127.0.0.1'));
+    check(str_contains(html('/account'), '>Reseller account</h1>'), 'Reseller account heading');
+    check(str_contains(html('/prices'), '>Wholesale prices</h1>'), 'Reseller price heading');
+    check(str_contains(InvoiceDocument::emailHtml([]), 'in your reseller panel.'), 'Reseller invoice email branding');
+    $_ENV['PLATFORM_MODE'] = 'registrar';
+    $panel = new PanelController($pdo, $view, $api);
+    check(str_contains(html('/account'), '>My account</h1>'), 'Registrar account heading');
+    check(str_contains(html('/prices'), '>Domain prices</h1>'), 'Registrar price heading');
+    check(str_contains(InvoiceDocument::emailHtml([]), 'in your customer panel.'), 'Registrar invoice email branding');
+    check(request('/admin/resellers')->getStatusCode() === 403, 'Customers retain role-1 permissions');
     foreach (['prices', 'deposits', 'jobs'] as $section) { check(request('/admin/' . $section)->getStatusCode() === 403 && request('/admin/' . $section, 'POST', ['action' => 'deposit.approve', 'id' => $pageDeposit, 'confirmed' => '1'])->getStatusCode() === 403, 'Non-admin cannot read or act on ' . $section); }
     echo "PASS: $checks admin-table assertions\n";
 } finally {
