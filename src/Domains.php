@@ -179,9 +179,22 @@ final class Domains
             }
             $profile = self::orderProfile($pdo, $registry, $owner);
             $years = DomainParams::years($input);
+            $registrarNameservers = [];
+            if ($action === 'create') {
+                $mode = $input['nameserver_mode'] ?? 'custom';
+                if (!in_array($mode, ['registrar', 'custom'], true)) {
+                    throw new ApiException(422, 'invalid_nameserver_mode', 'Choose registrar or custom nameservers.');
+                }
+                if ($mode === 'registrar') {
+                    $registrarNameservers = DomainParams::registrarNameservers();
+                    if ($registrarNameservers === []) {
+                        throw new ApiException(422, 'registrar_nameservers_unavailable', 'Registrar nameservers are unavailable. Reload the registration form.');
+                    }
+                }
+            }
             $steps = $action === 'transfer-request'
                 ? Transfers::plan($profile, 'request', $name, $input, DomainParams::text($input, 'auth_code'))
-                : DomainParams::plan($profile, $action, $name, $input);
+                : DomainParams::plan($profile, $action, $name, $input, $registrarNameservers);
             if ($action !== 'transfer-request') {
                 // Completed purchases schedule the info refresh as a separate operation.
                 array_pop($steps);

@@ -20,7 +20,30 @@
 {% else %}<label class="form-label">Domain name / bulk names<textarea class="form-control" name="domains" rows="4" required placeholder="example.com&#10;example.net"></textarea></label><div class="form-hint">Up to 50 ASCII/punycode names, separated by spaces, commas or lines. The TLD selects the permitted registry. The settings below apply to every name.</div>{% endif %}</div>
 <div class="col-md-3"><label class="form-label">Years<select class="form-select" name="years">{% for i in 1..10 %}<option>{{ i }}</option>{% endfor %}</select></label></div></div>
 <h3 class="mt-4">Contacts</h3><div class="row g-3">{% for field, label in {'registrant':'Registrant (owner)', 'admin':'Administrative contact', 'tech':'Technical contact', 'billing':'Billing contact'} %}<div class="col-md-6"><label class="form-label">{{ label }}<input class="form-control" name="{{ field }}" placeholder="Registry contact ID (optional)"></label></div>{% endfor %}</div><div class="form-hint">Use contact IDs belonging to this account in the target registry. Registry policy determines which roles are required. Each domain receives an automatically generated authorization code.</div>
+{% if registrar_nameservers %}
+<div class="card card-body mt-4">
+  <fieldset class="registration-nameservers">
+    <legend class="h3 mb-3">Nameservers</legend>
+    <label class="form-check">
+      <input class="form-check-input" type="radio" name="nameserver_mode" value="registrar" checked>
+      <span class="form-check-label">Use registrar nameservers <span class="text-secondary">(recommended)</span></span>
+    </label>
+    <label class="form-check">
+      <input class="form-check-input" type="radio" name="nameserver_mode" value="custom">
+      <span class="form-check-label">Use custom nameservers</span>
+    </label>
+    <div class="registration-nameservers-default bg-surface-secondary rounded p-3 mt-3">
+      <div class="text-secondary mb-1">Automatically assigned</div>
+      <ul class="list-unstyled mb-0">{% for server in registrar_nameservers %}<li>{{ server }}</li>{% endfor %}</ul>
+    </div>
+    <div class="registration-nameservers-custom mt-3">
+      {% include 'partials/domain_nameservers.twig' with {hosts: []} %}
+    </div>
+  </fieldset>
+</div>
+{% else %}
 <h3 class="mt-4">Nameservers</h3>{% include 'partials/domain_nameservers.twig' with {hosts: []} %}
+{% endif %}
 <h3 class="mt-4">DNSSEC (optional)</h3>{% include 'partials/domain_dnssec.twig' %}<div class="form-hint">Supplying DS records uses the API's DNSSEC registration command, at the normal registration price.</div>
 {% include 'partials/domain_native.twig' %}
 {% if retail_checkout %}
