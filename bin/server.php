@@ -239,7 +239,7 @@ $server->on('Request', static function (Request $request, Response $response) us
             if (!is_string($body['username'] ?? null) || !is_string($body['password'] ?? null)) {
                 throw new ApiException(422, 'invalid_credentials', 'username and password are required.');
             }
-            $token = Auth::login(Db::pdo(), $body['username'], $body['password'], $ip);
+            $token = Auth::login(Db::pdo(), $body['username'], $body['password'], $ip, $body['totp'] ?? null);
             $respond($response, 200, ['data' => $token], $requestId);
             return;
         }
@@ -263,6 +263,8 @@ $server->on('Request', static function (Request $request, Response $response) us
             $respond($response, 200, ['data' => ['revoked' => true]], $requestId);
             return;
         }
+
+        Auth::requireApiMethod($user, $method);
 
         if ($method === 'GET' && $path === '/v1/account') {
             $profile = $pdo->prepare('SELECT display_name, company, email, phone, address, country_code FROM resellers WHERE id = ?');

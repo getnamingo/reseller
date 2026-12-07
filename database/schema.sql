@@ -465,3 +465,43 @@ ALTER TABLE invoices
     DROP INDEX IF EXISTS uq_invoice_period;
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('014_purchase_invoices');
+
+
+CREATE TABLE IF NOT EXISTS panel_totp (
+    reseller_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    secret_nonce BINARY(24) NOT NULL,
+    secret_cipher VARBINARY(128) NOT NULL,
+    last_step BIGINT UNSIGNED NOT NULL,
+    CONSTRAINT fk_totp_account FOREIGN KEY (reseller_id) REFERENCES resellers(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS panel_passkeys (
+    id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    reseller_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    credential_hash BINARY(32) NOT NULL UNIQUE,
+    credential_id VARBINARY(1023) NOT NULL,
+    public_key TEXT CHARACTER SET ascii NOT NULL,
+    sign_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    backup_eligible TINYINT(1) NOT NULL,
+    label VARCHAR(80) NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    last_used_at DATETIME(6) NULL,
+    INDEX idx_panel_passkey_account (reseller_id),
+    CONSTRAINT fk_passkey_account FOREIGN KEY (reseller_id) REFERENCES resellers(id)
+) ENGINE=InnoDB;
+
+ALTER TABLE auth_tokens
+    ADD COLUMN IF NOT EXISTS api_label VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS api_scope ENUM('read', 'full') NULL;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('015_panel_mfa');
+
+
+CREATE TABLE IF NOT EXISTS panel_totp_recovery_codes (
+    reseller_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    code_hash BINARY(32) NOT NULL,
+    PRIMARY KEY (reseller_id, code_hash),
+    CONSTRAINT fk_totp_recovery_factor FOREIGN KEY (reseller_id) REFERENCES panel_totp(reseller_id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('016_totp_recovery_codes');

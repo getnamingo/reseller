@@ -11,6 +11,7 @@ In this guide:
 - [Foundry reseller panel](#foundry-reseller-panel)
 - [Pricing in the control panel](#pricing-in-the-control-panel)
 - [Registration and password recovery](#registration-and-password-recovery)
+- [Authenticator apps and passkeys](#authenticator-apps-and-passkeys)
 - [Reseller account and access](#reseller-account-and-access)
 - [Stripe payments and domain orders](#stripe-payments-and-domain-orders)
 - [Deposit and job administration](#deposit-and-job-administration)
@@ -182,6 +183,49 @@ also have a three-per-hour limit per address and flow. The existing `auth:prune`
 command removes expired account links and old limit records. Run
 `php tests/panel_accounts.php` with the documented `TEST_MYSQL_*` settings to test
 registration and recovery.
+
+### Authenticator apps and passkeys
+
+Open **Account → Account security** in either platform mode. Administrators and
+customers can set up their own sign-in methods. Sign in or confirm your identity
+again to make security changes.
+
+- **Authenticator app** shows a QR code and a manual setup key for Google
+  Authenticator or another TOTP app. Enter a current six-digit code to enable it.
+  Save the ten recovery codes shown after setup. You can also download them as a
+  text file. When signing in with a password, enter an authenticator code or
+  an unused recovery code under **Use an authenticator or recovery code**. Each
+  recovery code works once and is shown only when generated. To replace a lost
+  or depleted set, confirm your identity and select **Generate new recovery
+  codes**. This invalidates every previous code. Existing authenticator users
+  can use the same button to generate their first set. Passkey sign-in still
+  requires a passkey.
+- **Passkeys** lets you add named passkeys from supported devices and security keys.
+  When the first passkey is saved, use **Sign in with a passkey**. Password sign-in
+  is disabled for that account in the panel and the API. You can keep an
+  authenticator app configured for use if you remove the last passkey.
+- **API credentials** creates a named bearer credential after recent identity
+  confirmation. Choose read-only or full account API access and an expiry of
+  30, 90, or 365 days. Copy the token when shown, then use the same page to see
+  expiry and last use or to revoke it. A job can keep using its credential when
+  you sign out or change authenticators. See [API authentication](api.md#api-use)
+  for script use.
+
+Use the HTTPS hostname in `PANEL_ORIGIN`. The configured origin and browser
+address must match. Passkeys are tied to the panel hostname. Non-production
+`http://localhost` also works for development. Apply the normal database migration
+when upgrading.
+
+Register a second passkey for recovery. Adding or removing an authenticator
+revokes tokens from username/password or passkey sign-ins and renews the
+current panel session. Removing the final passkey restores password sign-in with TOTP
+if it is enabled. Email password resets preserve enabled authenticators. If all
+authenticators are lost, an operator can verify the user's identity and run
+`php bin/manage.php user:recover-auth RESELLER_UUID` on the server. This sets a
+new password, clears the authenticators and revokes existing tokens.
+
+Run `php tests/authenticators.php` with the documented `TEST_MYSQL_*` settings
+to test enrollment, sign-in, replay checks and recovery.
 
 ### Reseller account and access
 

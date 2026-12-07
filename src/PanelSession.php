@@ -70,7 +70,7 @@ final class PanelSession
             return null;
         }
         try {
-            $user = Auth::authenticate($pdo, 'Bearer ' . $token);
+            $user = Auth::authenticate($pdo, 'Bearer ' . $token, panelSession: true);
         } catch (ApiException) {
             self::clear();
             return null;
@@ -91,7 +91,7 @@ final class PanelSession
     public static function login(array $login): void
     {
         session_regenerate_id(true);
-        $_SESSION = ['api_token' => $login['access_token'], 'csrf' => Util::token(), 'last_seen' => time(), 'rotated_at' => time()];
+        $_SESSION = ['api_token' => $login['access_token'], 'csrf' => Util::token(), 'last_seen' => time(), 'rotated_at' => time(), 'identity_confirmed_at' => time()];
     }
 
     public static function clear(): void

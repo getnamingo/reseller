@@ -402,7 +402,7 @@ final class Auth
         return true;
     }
 
-    public static function login(PDO $pdo, string $username, string $password, string $ip): array
+    public static function limitLogin(PDO $pdo, string $ip): void
     {
         // Shared, persistent limit for API and PHP-FPM panel logins; never trust forwarding headers here.
         $limit = $pdo->prepare('INSERT INTO auth_login_limits (ip_hash) VALUES (?)
@@ -414,6 +414,12 @@ final class Auth
         if ((int) $attempts->fetchColumn() > Config::int('API_LOGIN_LIMIT_PER_MINUTE', 10)) {
             throw new ApiException(429, 'rate_limited', 'Too many login attempts. Please wait a minute.');
         }
+    }
+
+    public static function login(PDO $pdo, string $username, #[\SensitiveParameter] string $password, string $ip,
+        #[\SensitiveParameter] mixed $totp = null, ?string $reauthAccount = null): array
+    {
+        self::limitLogin($pdo, $ip);
         if (preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/D', $username) !== 1 || strlen($password) > 1024) {
             throw new ApiException(401, 'invalid_credentials', 'Invalid username or password.');
         }
@@ -431,7 +437,14 @@ final class Auth
             $locked = $user !== false && $user['locked_until'] !== null && $user['locked_until'] > $now;
             $active = $user !== false && $user['status'] === 'active';
 
-            if (!$valid || !$active || $locked) {
+            $factorValid = true;
+            if ($valid && $active && !$locked && ($reauthAccount === null || $reauthAccount === $user['id'])) {
+                if (PanelSecurity::hasPasskeys($pdo, $user['id'])) {
+                    throw new ApiException(401, 'passkey_required', 'Use your passkey to sign in to this account.');
+                }
+                $factorValid = PanelSecurity::verifyPasswordFactor($pdo, $user['id'], $totp, $ip);
+            }
+            if (!$valid || !$active || $locked || !$factorValid || ($reauthAccount !== null && $reauthAccount !== $user['id'])) {
                 if ($user !== false) {
                     $failures = (int) $user['failed_logins'] + 1;
                     $lockUntil = null;
@@ -446,6 +459,9 @@ final class Auth
                 }
                 $pdo->commit();
                 Audit::record($pdo, $user['id'] ?? null, 'auth.login_failed', 'reseller', $user['id'] ?? null, $ip);
+                if (!$factorValid) {
+                    throw new ApiException(401, 'invalid_totp', 'Enter a fresh authenticator code or an unused recovery code.');
+                }
                 throw new ApiException(401, 'invalid_credentials', 'Invalid username or password.');
             }
 
@@ -456,23 +472,14 @@ final class Auth
             $reset = $pdo->prepare('UPDATE resellers SET failed_logins = 0, locked_until = NULL WHERE id = ?');
             $reset->execute([$user['id']]);
 
-            $token = Util::token();
-            $tokenId = Util::uuid();
-            $expires = (new DateTimeImmutable('now', new DateTimeZone('UTC')))
-                ->add(new DateInterval('PT' . Config::int('TOKEN_TTL_SECONDS', 43200) . 'S'));
-            $insert = $pdo->prepare(
-                'INSERT INTO auth_tokens (id, reseller_id, token_hash, expires_at) VALUES (?, ?, ?, ?)'
-            );
-            $insert->execute([$tokenId, $user['id'], hash('sha256', $token, true), $expires->format('Y-m-d H:i:s.u')]);
+            if ($reauthAccount !== null) {
+                $pdo->commit();
+                Audit::record($pdo, $user['id'], 'panel.identity_confirmed', 'reseller', $user['id'], $ip);
+                return [];
+            }
+            $login = self::issueToken($pdo, $user['id'], $ip);
             $pdo->commit();
-            Audit::record($pdo, $user['id'], 'auth.login_succeeded', 'token', $tokenId, $ip);
-
-            return [
-                'access_token' => $token,
-                'token_type' => 'Bearer',
-                'expires_in' => Config::int('TOKEN_TTL_SECONDS', 43200),
-                'reseller_uuid' => $user['id'],
-            ];
+            return $login;
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -481,18 +488,32 @@ final class Auth
         }
     }
 
-    public static function authenticate(PDO $pdo, ?string $authorization): array
+    // Issue only after authentication, within the transaction that locks the account.
+    public static function issueToken(PDO $pdo, string $owner, string $ip, string $event = 'auth.login_succeeded', ?array $credential = null): array
+    {
+        $token = Util::token();
+        $tokenId = Util::uuid();
+        $ttl = $credential['ttl'] ?? Config::int('TOKEN_TTL_SECONDS', 43200);
+        $expires = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->add(new DateInterval('PT' . $ttl . 'S'));
+        $pdo->prepare('INSERT INTO auth_tokens (id, reseller_id, token_hash, expires_at, api_label, api_scope) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute([$tokenId, $owner, hash('sha256', $token, true), $expires->format('Y-m-d H:i:s.u'), $credential['label'] ?? null, $credential['scope'] ?? null]);
+        Audit::record($pdo, $owner, $event, 'token', $tokenId, $ip);
+
+        return ['access_token' => $token, 'token_type' => 'Bearer', 'expires_in' => $ttl, 'reseller_uuid' => $owner];
+    }
+
+    public static function authenticate(PDO $pdo, ?string $authorization, bool $panelSession = false): array
     {
         if ($authorization === null || preg_match('/^Bearer ([A-Za-z0-9_-]{43})$/D', trim($authorization), $matches) !== 1) {
             throw new ApiException(401, 'unauthorized', 'A valid bearer token is required.');
         }
         $stmt = $pdo->prepare(
-            "SELECT t.id AS token_id, r.id, r.username, r.email, r.role, r.currency, w.available_balance, w.held_balance
+            "SELECT t.id AS token_id, t.api_scope, r.id, r.username, r.email, r.role, r.currency, w.available_balance, w.held_balance
              FROM auth_tokens t
              JOIN resellers r ON r.id = t.reseller_id
              JOIN wallets w ON w.reseller_id = r.id
              WHERE t.token_hash = ? AND t.revoked_at IS NULL AND t.expires_at > UTC_TIMESTAMP(6)
-               AND r.status = 'active' LIMIT 1"
+               AND r.status = 'active'" . ($panelSession ? ' AND t.api_scope IS NULL' : '') . ' LIMIT 1'
         );
         $stmt->execute([hash('sha256', $matches[1], true)]);
         $user = $stmt->fetch();
@@ -502,6 +523,13 @@ final class Auth
         $touch = $pdo->prepare('UPDATE auth_tokens SET last_used_at = UTC_TIMESTAMP(6) WHERE id = ?');
         $touch->execute([$user['token_id']]);
         return $user;
+    }
+
+    public static function requireApiMethod(array $user, string $method): void
+    {
+        if ($user['api_scope'] === 'read' && $method !== 'GET') {
+            throw new ApiException(403, 'api_read_only', 'This API credential only permits GET requests and revoking itself.');
+        }
     }
 
     public static function revoke(PDO $pdo, string $tokenId): void

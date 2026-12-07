@@ -81,7 +81,8 @@ function request(string $path, ?array $form = null, string $ip = '192.0.2.1', bo
     if ($form !== null && $csrf) {
         $form['csrf'] = $_SESSION['csrf'];
     }
-    $request = (new ServerRequest($form === null ? 'GET' : 'POST', 'http://localhost' . $path, [], '', '1.1', ['REMOTE_ADDR' => $ip]))
+    $headers = $form === null ? [] : ['Origin' => 'http://localhost'];
+    $request = (new ServerRequest($form === null ? 'GET' : 'POST', 'http://localhost' . $path, $headers, '', '1.1', ['REMOTE_ADDR' => $ip]))
         ->withQueryParams($query)->withParsedBody($form);
     return $panel->handle($request, new Response());
 }
@@ -182,7 +183,7 @@ try {
     check(value('SELECT token_hash FROM panel_account_links') === hash('sha256', $registration, true), 'Only a hash of the token is stored');
     check(request('/reset-password?token=' . $registration)->getStatusCode() === 400, 'Signup link cannot reset a password');
     $verify = request('/verify-email?token=' . $registration);
-    check($verify->getStatusCode() === 200 && $verify->getHeaderLine('Referrer-Policy') === 'no-referrer'
+    check($verify->getStatusCode() === 200 && $verify->getHeaderLine('Referrer-Policy') === 'strict-origin'
         && $verify->getHeaderLine('Cache-Control') === 'no-store', 'Signup link page protects token from referrers and caches');
     check((int) value('SELECT COUNT(*) FROM resellers') === 1, 'GET does not consume the signup link');
     $form = ['token' => $registration, 'username' => 'customer', 'password' => $password, 'password_confirm' => $password,

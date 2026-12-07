@@ -51,6 +51,7 @@ Namingo Reseller EPP API management
   php bin/manage.php user:role RESELLER_UUID 0|1
   php bin/manage.php user:update RESELLER_UUID JSON_FILE|-
   php bin/manage.php user:password RESELLER_UUID
+  php bin/manage.php user:recover-auth RESELLER_UUID
   php bin/manage.php user:status RESELLER_UUID active|suspended
   php bin/manage.php token:revoke-all RESELLER_UUID
   php bin/manage.php registry:add PROFILE NAME CONFIG_JSON_FILE|-
@@ -305,6 +306,15 @@ try {
             $revoke->execute([$resellerId]);
             Audit::record($pdo, $resellerId, 'admin.password_changed', 'reseller', $resellerId);
             echo "Password changed and existing tokens revoked.\n";
+            break;
+
+        case 'user:recover-auth':
+            $resellerId = $uuid($arg(2, 'RESELLER_UUID'), 'RESELLER_UUID');
+            $password = $newPassword();
+            $hash = password_hash($password, PASSWORD_ARGON2ID);
+            sodium_memzero($password);
+            (new \Namingo\ResellerApi\PanelSecurity($pdo))->recoverAccount($resellerId, $hash);
+            echo "Authenticators cleared, password changed and existing tokens revoked.\n";
             break;
 
         case 'user:status':

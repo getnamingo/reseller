@@ -33,6 +33,8 @@ final class PanelController
     private string $requestPath = '/';
     private readonly array $labels;
     private readonly PanelAccounts $accounts;
+    private readonly PanelSecurity $security;
+    private readonly PanelPasskeys $passkeys;
     private const ACCOUNT_PAGES = [
         '/register' => 'register',
         '/verify-email' => 'verify-email',
@@ -59,6 +61,8 @@ final class PanelController
     ) {
         $this->labels = PanelLabels::messages();
         $this->accounts = new PanelAccounts($pdo, $sendAccountEmail);
+        $this->security = new PanelSecurity($pdo);
+        $this->passkeys = new PanelPasskeys($pdo, $this->security);
     }
 
     public function handle(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
@@ -73,8 +77,9 @@ final class PanelController
         $ip = (string) ($request->getServerParams()['REMOTE_ADDR'] ?? 'unknown');
         $this->user = null;
         $accountPage = self::ACCOUNT_PAGES[$path] ?? null;
-        if ($accountPage !== null) {
-            $response = $response->withHeader('Cache-Control', 'no-store')->withHeader('Referrer-Policy', 'no-referrer');
+        if ($accountPage !== null || str_starts_with($path, '/account/security') || $path === '/login' || str_starts_with($path, '/login/passkey/')) {
+            // Strip token-bearing URLs from referrers while preserving the Origin header on form posts.
+            $response = $response->withHeader('Cache-Control', 'no-store')->withHeader('Referrer-Policy', 'strict-origin');
         }
         try {
             if (!in_array($method, ['GET', 'POST'], true)) {
@@ -106,6 +111,9 @@ final class PanelController
                 }
                 return $this->accountAccess($request, $response, $accountPage, $input, $ip);
             }
+            if (preg_match('#^/(login/passkey|account/security/(?:passkey|confirm))/(options|verify)$#D', $path, $match)) {
+                return $this->passkeyAction($response, $method, $match[1], $match[2], $input, $ip);
+            }
             if ($path === '/login') {
                 if ($this->user !== null) {
                     return $this->redirect($response, '/');
@@ -114,13 +122,16 @@ final class PanelController
                     if (!is_string($input['username'] ?? null) || !is_string($input['password'] ?? null)) {
                         throw new ApiException(422, 'invalid_login', 'Enter your username and password.');
                     }
-                    PanelSession::login(Auth::login($this->pdo, $input['username'], $input['password'], $ip));
+                    PanelSession::login(Auth::login($this->pdo, $input['username'], $input['password'], $ip, $input['totp'] ?? null));
                     return $this->redirect($response, '/');
                 }
-                return $this->render($response, 'login.twig', ['title' => 'Sign in']);
+                return $this->render($response, 'login.twig', ['title' => 'Sign in', 'passkeys_available' => PanelPasskeys::available()]);
             }
             if ($this->user === null) {
                 return $this->redirect($response, '/login');
+            }
+            if ($path === '/account/security') {
+                return $this->securityPage($response, $method, $input, $ip);
             }
             if ($path === '/logout' && $method === 'POST') {
                 Auth::revoke($this->pdo, $this->user['token_id']);
@@ -325,7 +336,10 @@ final class PanelController
             return $this->reseller($response, $path, $this->page($request), $request->getQueryParams());
         } catch (ApiException $e) {
             return $this->render($response->withStatus($e->httpStatus), $path === '/login' ? 'login.twig' : 'error.twig',
-                ['title' => $path === '/login' ? 'Sign in' : 'Request could not be completed', 'error' => $e->getMessage()]);
+                ['title' => $path === '/login' ? 'Sign in' : 'Request could not be completed', 'error' => $e->getMessage(),
+                    'passkeys_available' => $path === '/login' && PanelPasskeys::available(),
+                    'show_totp' => in_array($e->errorCode, ['totp_required', 'invalid_totp'], true),
+                    'login_username' => is_string($input['username'] ?? null) && strlen($input['username']) <= 64 ? $input['username'] : '']);
         } catch (PDOException $e) {
             error_log('panel.database_error sqlstate=' . $e->getCode());
             return $this->render($response->withStatus(409), 'error.twig', ['title' => 'Change could not be saved',
@@ -473,6 +487,96 @@ final class PanelController
         ]);
     }
 
+    private function passkeyAction(ResponseInterface $response, string $method, string $route, string $step, array $input, string $ip): ResponseInterface
+    {
+        try {
+            if ($method !== 'POST') {
+                throw new ApiException(405, 'method_not_allowed', 'Use POST for passkey requests.');
+            }
+            $flow = match ($route) {
+                'login/passkey' => 'login',
+                'account/security/passkey' => 'enroll',
+                'account/security/confirm' => 'confirm',
+            };
+            if (($flow === 'login') !== ($this->user === null)) {
+                throw new ApiException(403, 'passkey_request_unavailable', 'Open the appropriate sign-in or security page to continue.');
+            }
+            if ($step === 'options') {
+                $result = $this->passkeys->options($flow, $this->user, $ip);
+            } else {
+                $this->passkeys->verify($flow, $this->user, $input, $ip);
+                $result = ['location' => $flow === 'login' ? '/' : '/account/security'];
+            }
+        } catch (ApiException $e) {
+            $result = ['error' => $e->getMessage()];
+            $response = $response->withStatus($e->httpStatus);
+        }
+        $response->getBody()->write(Util::json($result));
+        return $response->withHeader('Content-Type', 'application/json');
+    }
+
+    private function securityPage(ResponseInterface $response, string $method, array $input, string $ip): ResponseInterface
+    {
+        $data = ['title' => 'Account security', 'passkeys_available' => PanelPasskeys::available()];
+        if ($method === 'POST') {
+            try {
+                switch ($input['action'] ?? null) {
+                    case 'confirm':
+                        $password = $input['password'] ?? null;
+                        if (!is_string($password)) {
+                            throw new ApiException(422, 'invalid_password', 'Enter your current password.');
+                        }
+                        Auth::login($this->pdo, $this->user['username'], $password, $ip, $input['totp'] ?? null, $this->user['id']);
+                        $_SESSION['identity_confirmed_at'] = time();
+                        break;
+                    case 'totp-start':
+                        $this->security->startTotp($this->user['id']);
+                        break;
+                    case 'totp-enable':
+                        $codes = $this->security->enableTotp($this->user, $input['totp'] ?? null, $ip);
+                        return $this->recoveryCodesPage($response, $codes);
+                    case 'totp-recovery-replace':
+                        $codes = $this->security->replaceRecoveryCodes($this->user, $ip);
+                        return $this->recoveryCodesPage($response, $codes);
+                    case 'totp-disable':
+                        $this->security->disableTotp($this->user, $ip);
+                        $_SESSION['flash'] = 'Your authenticator app was removed.';
+                        break;
+                    case 'passkey-remove':
+                        $this->security->removePasskey($this->user, $input['passkey_id'] ?? null, $ip);
+                        $_SESSION['flash'] = 'Your passkey was removed.';
+                        break;
+                    case 'api-credential-create':
+                        $data['issued_token'] = $this->security->createApiCredential($this->user, $input, $ip);
+                        return $this->render($response, 'security.twig', $data + $this->security->settings($this->user));
+                    case 'api-credential-revoke':
+                        $this->security->revokeApiCredential($this->user, $input['credential_id'] ?? null, $ip);
+                        $_SESSION['flash'] = 'API credential revoked.';
+                        break;
+                    default:
+                        throw new ApiException(422, 'invalid_security_action', 'Choose an account security action.');
+                }
+                return $this->redirect($response, '/account/security');
+            } catch (ApiException $e) {
+                $response = $response->withStatus($e->httpStatus);
+                $data['error'] = $e->getMessage();
+            }
+        }
+        return $this->render($response, 'security.twig', $data + $this->security->settings($this->user));
+    }
+
+    private function recoveryCodesPage(ResponseInterface $response, #[\SensitiveParameter] array $codes): ResponseInterface
+    {
+        $text = "Namingo recovery codes\nAccount " . $this->user['username'] . "\nPanel " . rtrim(Config::required('PANEL_ORIGIN'), '/')
+            . "\n\nUse one code with your password if you cannot access your authenticator app.\nEach code works once.\n\n"
+            . implode("\n", $codes) . "\n";
+        return $this->render($response, 'recovery_codes.twig', [
+            'title' => 'Save your recovery codes',
+            'recovery_codes' => $codes,
+            'recovery_download' => base64_encode($text),
+        ]);
+    }
+
     private function accountAccess(ServerRequestInterface $request, ResponseInterface $response, string $page, array $input, string $ip): ResponseInterface
     {
         if (!PanelAccounts::emailAvailable()) {
@@ -534,7 +638,7 @@ final class PanelController
             'register', 'recovery-email' => 'Check your email for a confirmation link.',
             'forgot-password' => 'If the details match an account with a verified recovery email, we’ve sent a reset link.',
             'verify-email' => 'Your account is ready. Sign in to continue.',
-            'reset-password' => 'Your password has been changed. Sign in with your new password.',
+            'reset-password' => 'Your password has been changed. Use your existing sign-in method to continue.',
             'confirm-recovery-email' => 'Your recovery email is verified.',
         };
         return $this->redirect($response, match ($page) {
