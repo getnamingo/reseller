@@ -1051,7 +1051,8 @@ final class PanelController
                 $response->getBody()->write(Util::json(['version' => $contact['version'], 'pending' => $pending, 'deleted' => false]));
                 return $response->withHeader('Content-Type', 'application/json')->withHeader('Cache-Control', 'no-store');
             }
-            return $this->render($response, 'contact.twig', $data + ['title' => 'Manage contact', 'contact' => $contact, 'pending' => $pending]);
+            return $this->render($response, 'contact.twig', $data + ['title' => 'Manage contact', 'contact' => $contact,
+                'contact_values' => Contacts::formValues($contact['data']), 'pending' => $pending]);
         }
         $listing = Contacts::listing($this->pdo, $actor, $page, $admin);
         return $this->render($response, 'contacts.twig', $data + $listing + ['page' => $page, 'paginate' => true,

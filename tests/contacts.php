@@ -99,6 +99,12 @@ try {
             && str_contains($form, '<option value="int" selected>Internationalized</option>')
             && str_contains($form, '<option value="loc">Localized</option>'), "Contact Type choices use native values in $mode mode");
         check(str_contains($form, '>Contact ID</label>') && str_contains($form, '>Authorization code</label>'), "Simple contact labels in $mode mode");
+        check(str_contains($form, '>VAT Number</label>') && substr_count($form, 'name="fields[vat_number]"') === 1
+            && str_contains($form, '>National Identification Number</label>') && substr_count($form, 'name="fields[nin]"') === 1,
+            "Registry numbers each have one descriptive field in $mode mode");
+        foreach (['ident_cc', 'isfinnish', 'surname', 'vatno', 'vatNr', 'registernumber', 'orgcode', 'regNr', 'orgno'] as $alias) {
+            check(!str_contains($form, 'name="fields[' . $alias . ']"'), "Native alias $alias is hidden in $mode mode");
+        }
         check(!str_contains($form, 'name="fields[address3]"') && !str_contains($form, 'name="fields[fax]"')
             && !str_contains($form, 'name="extra_key[') && !str_contains($form, 'name="extra_value['), "Removed inputs stay out of the shared $mode mode form");
     }
@@ -115,6 +121,8 @@ try {
     $in['fields']['type'] = 'loc';
     $in['fields']['address3'] = 'Previously saved address line';
     $in['fields']['fax'] = '+359.123456789';
+    $in['fields']['vatNr'] = 'BG012345';
+    $in['fields']['regNr'] = 'AUTOFILL-LEGACY';
     $in['extra_key'][1] = 'legacy_option';
     $in['extra_value'][1] = 'kept';
     check(request('/contacts', 'POST', $in, false)->getStatusCode() === 403, 'Create requires CSRF');
@@ -125,6 +133,8 @@ try {
     $edit = html('/contacts/' . $id);
     check(str_contains($edit, '<option value="BG" selected>Bulgaria (BG)</option>'), 'Reseller contact edit selects saved country');
     check(str_contains($edit, '<option value="loc" selected>Localized</option>'), 'Contact edit selects the saved native type');
+    check(str_contains($edit, 'name="fields[vat_number]" value="BG012345"') && str_contains($edit, 'name="fields[nin]" value="123456"'),
+        'Grouped inputs prefill existing native VAT values and prefer an existing nin');
     check(value('SELECT reseller_id FROM panel_contacts WHERE id = ?', [$id]) === $a, 'Contact belongs to authenticated reseller');
     check(request('/contacts/' . $id . '?format=json')->getStatusCode() === 200 && str_contains(html('/contacts/' . $id), '/contacts.js'), 'Queued contact operations expose polling without new submissions');
     check(!str_contains(value('SELECT data_cipher FROM panel_contacts WHERE id = ?', [$id]), 'ContactSecret') && !str_contains(value('SELECT registries FROM panel_contacts WHERE id = ?', [$id]), 'private@example.test'), 'Contact PII and auth code encrypted; mapping JSON has no contact payload');
@@ -157,16 +167,16 @@ try {
     check(request('/admin/contacts/' . $id, 'POST', $sync)->getStatusCode() === 303, 'Admin submits sync for contact owner');
     $row = Contacts::get($pdo, $id, $admin); $job = $row['registries'][$r1]['job_uuid'];
     check(value('SELECT reseller_id FROM epp_jobs WHERE id = ?', [$job]) === $a, 'Admin action uses contact owner permissions, not administrator impersonation');
-    finish($job, ['id' => $in['fields']['id'], 'name' => 'Registry Person', 'org' => 'Registry Company', 'street1' => 'Registry address', 'voice' => '+359.111222333', 'email' => 'synced@example.test', 'country' => 'BG', 'nin' => '654321']);
+    finish($job, ['id' => $in['fields']['id'], 'name' => 'Registry Person', 'org' => 'Registry Company', 'street1' => 'Registry address', 'voice' => '+359.111222333', 'email' => 'synced@example.test', 'country' => 'BG', 'regNr' => '654321', 'vatno' => 'BG054321']);
     $row = Contacts::get($pdo, $id, $admin);
     check($row['data']['fields']['firstname'] === 'Registry' && $row['data']['fields']['lastname'] === 'Person' && $row['data']['fields']['email'] === 'synced@example.test', 'Sync prefills standard fields from contact.info');
-    check($row['data']['extra']['nin'] === '654321', 'Sync updates matching custom parameter');
+    check($row['data']['extra']['nin'] === '654321', 'Sync copies a registry identification alias into the editable number');
     check($row['registries'][$r2]['contact_id'] === $in['fields']['id'], 'Sync leaves other registry identity unchanged');
     $edit = html('/admin/contacts/' . $id);
     check(str_contains($edit,'<option value="BG" selected>Bulgaria (BG)</option>') && str_contains(html('/admin/contacts'),'name="fields[country]"'),'Admin contact create and edit use the same selected country dropdown');
     check(str_contains($edit, 'value="synced@example.test"') && str_contains($edit, 'Sync contact'), 'Edit shares prefilled form plus sync card');
-    check(str_contains($edit, 'name="fields[nin]" value="654321"') && !str_contains($edit, 'name="fields[legacy_option]"'),
-        'Known legacy extras are prefilled under registry-specific fields');
+    check(str_contains($edit, 'name="fields[nin]" value="654321"') && str_contains($edit, 'name="fields[vat_number]" value="BG054321"')
+        && !str_contains($edit, 'name="fields[legacy_option]"'), 'Registry-specific form uses the latest synced numbers and hides unrelated legacy extras');
     request('/admin/contacts/' . $id, 'POST', ['action' => 'sync', 'key' => Util::uuid(), 'registry_id' => $r1]);
     $mismatched = Contacts::get($pdo, $id, $admin);
     finish($mismatched['registries'][$r1]['job_uuid'], ['id' => 'ANOTHER-CONTACT', 'email' => 'wrong@example.test']);
@@ -175,7 +185,8 @@ try {
     $update = $in; $update['key'] = Util::uuid(); $update['version'] = $row['version']; $update['fields'] = $row['data']['fields'];
     unset($update['fields']['address3'], $update['fields']['fax'], $update['extra_key'], $update['extra_value']);
     $update['fields']['country'] = 'DE';
-    $update['fields']['nin'] = '789012';
+    $update['fields']['nin'] = '0789012';
+    $update['fields']['vat_number'] = 'DE012345';
     check(request('/admin/contacts/' . $id, 'POST', $update)->getStatusCode() === 303, 'Admin updates both registry links');
     check(Contacts::get($pdo,$id,$admin)['data']['fields']['country']==='DE','Contact update persists selected country code');
     $row = Contacts::get($pdo, $id, $admin);
@@ -184,7 +195,13 @@ try {
         $query = $pdo->prepare('SELECT * FROM epp_jobs WHERE id = ?');
         $query->execute([$link['job_uuid']]);
         $params = Ownership::params($query->fetch());
-        check($params['country'] === 'DE' && $params['nin'] === '789012', 'Contact update uses the selected ISO code and edited profile field');
+        check($params['country'] === 'DE' && $params['ident_cc'] === 'DE' && $params['isfinnish'] === '0' && $params['surname'] === 'Person',
+            'Contact update derives identification country, Finnish flag and surname');
+        check($params['vatno'] === 'DE012345' && $params['vatNr'] === 'DE012345' && !isset($params['vat_number']),
+            'Contact update sends the entered VAT value under both registry names');
+        check($params['nin'] === '0789012' && $params['registernumber'] === $params['nin'] && $params['orgcode'] === $params['nin']
+            && $params['regNr'] === $params['nin'] && $params['orgno'] === $params['nin'],
+            'Contact update replaces older aliases and preserves the identification number exactly');
         check($params['address3'] === $in['fields']['address3'] && $params['fax'] === $in['fields']['fax']
             && $params['legacy_option'] === 'kept', 'The simplified form preserves hidden legacy fields in the registry request');
         finish($link['job_uuid'], ['code' => 1000, 'msg' => 'Updated']);
@@ -288,6 +305,53 @@ try {
     check(str_contains(html('/admin/domains'), 'owned-a.com') && str_contains(html('/admin/domains'), 'owned-b.com'), 'Admin domain list spans all owners');
     PanelSession::login(Auth::login($pdo, 'reseller-a', $password, '127.0.0.1'));
     check(str_contains(html('/domains'), 'owned-a.com') && !str_contains(html('/domains'), 'owned-b.com') && !str_contains(html('/domains'), 'LEGACY-B'), 'Reseller domain list is domain-only and owner-scoped');
+    $grouped = input([$r1]);
+    unset($grouped['extra_key'], $grouped['extra_value']);
+    $grouped['fields'] = array_replace($grouped['fields'], ['country' => 'FI', 'lastname' => 'Surname',
+        'vat_number' => 'FI012345', 'nin' => '0012345']);
+    check(request('/contacts', 'POST', $grouped)->getStatusCode() === 303, 'Customer can create a contact using the grouped form');
+    $groupedRow = Contacts::get($pdo, $grouped['contact_id'], $actor);
+    $statement = $pdo->prepare('SELECT * FROM epp_jobs WHERE id = ?');
+    $statement->execute([$groupedRow['registries'][$r1]['job_uuid']]);
+    $params = Ownership::params($statement->fetch());
+    check($params['ident_cc'] === 'FI' && $params['isfinnish'] === '1' && $params['surname'] === 'Surname'
+        && $params['vatNr'] === 'FI012345' && $params['vatno'] === 'FI012345' && $params['registernumber'] === '0012345',
+        'Create expands the shared fields and sets the Finnish flag for Finland');
+    $cleared = Contacts::parse(['fields' => ['nin' => '', 'vat_number' => '']], [
+        'fields' => ['regNr' => 'old-number'], 'extra' => ['vatNr' => 'old-vat', 'orgno' => 'other-number'],
+    ]);
+    check(Contacts::formValues($cleared)['nin'] === '' && Contacts::formValues($cleared)['vat_number'] === '' && $cleared['extra'] === [],
+        'Clearing a grouped input removes old values for its aliases from the form');
+    finish($groupedRow['registries'][$r1]['job_uuid'], ['id' => $grouped['fields']['id']]);
+    Contacts::get($pdo, $grouped['contact_id'], $actor);
+    $groupedPath = '/contacts/' . $grouped['contact_id'];
+    $sync = ['action' => 'sync', 'registry_id' => $r1];
+    check(request($groupedPath, 'POST', $sync + ['key' => Util::uuid()])->getStatusCode() === 303, 'Customer can sync the grouped contact');
+    $groupedRow = Contacts::get($pdo, $grouped['contact_id'], $actor);
+    finish($groupedRow['registries'][$r1]['job_uuid'], ['regNr' => '', 'orgno' => '0098765']);
+    $groupedRow = Contacts::get($pdo, $grouped['contact_id'], $actor);
+    $values = Contacts::formValues($groupedRow['data']);
+    check($values['vat_number'] === 'FI012345' && $values['nin'] === '0098765',
+        'Sync preserves an omitted VAT number and uses a populated identification alias when another is empty');
+
+    check(request($groupedPath, 'POST', $sync + ['key' => Util::uuid()])->getStatusCode() === 303, 'Customer can sync again');
+    $groupedRow = Contacts::get($pdo, $grouped['contact_id'], $actor);
+    finish($groupedRow['registries'][$r1]['job_uuid'], ['vatNr' => '', 'regNr' => '']);
+    $groupedRow = Contacts::get($pdo, $grouped['contact_id'], $actor);
+    $values = Contacts::formValues($groupedRow['data']);
+    check($values['vat_number'] === '' && $values['nin'] === '', 'Explicit empty aliases clear both grouped fields');
+    $resave = $grouped;
+    $resave['key'] = Util::uuid();
+    $resave['version'] = $groupedRow['version'];
+    $resave['fields']['vat_number'] = $values['vat_number'];
+    $resave['fields']['nin'] = $values['nin'];
+    check(request($groupedPath, 'POST', $resave)->getStatusCode() === 303, 'Customer can save after the registry clears its numbers');
+    $groupedRow = Contacts::get($pdo, $grouped['contact_id'], $actor);
+    $statement->execute([$groupedRow['registries'][$r1]['job_uuid']]);
+    $params = Ownership::params($statement->fetch());
+    $numberFields = ['vatno', 'vatNr', 'nin', 'registernumber', 'orgcode', 'regNr', 'orgno'];
+    check(array_intersect_key($params, array_fill_keys($numberFields, true)) === [],
+        'Resaving the cleared contact does not send obsolete registry numbers');
     // Reapply the current schema to a database without the contact table and repeat safely.
     $pdo->exec('DROP TABLE panel_contacts'); $pdo->exec("DELETE FROM schema_migrations WHERE version = '006_contacts'");
     $pdo->exec($schema);

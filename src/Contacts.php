@@ -25,10 +25,40 @@ use PDO;
 final class Contacts
 {
     private const HIDDEN_FORM_FIELDS = ['address3', 'fax'];
+    private const FORM_NUMBER_FIELDS = [
+        'vat_number' => ['vatno', 'vatNr'],
+        'nin' => ['nin', 'registernumber', 'orgcode', 'regNr', 'orgno'],
+    ];
 
     public static function formFields(): array
     {
-        return array_values(array_diff(ProfileParams::contactFields(), self::HIDDEN_FORM_FIELDS));
+        $replaced = [
+            ...self::HIDDEN_FORM_FIELDS, 'ident_cc', 'isfinnish', 'surname',
+            ...array_merge(...array_values(self::FORM_NUMBER_FIELDS)),
+        ];
+        return [...array_keys(self::FORM_NUMBER_FIELDS), ...array_values(array_diff(ProfileParams::contactFields(), $replaced))];
+    }
+
+    public static function formValues(array $data): array
+    {
+        $values = array_replace($data['fields'] ?? [], $data['extra'] ?? []);
+        $values['country'] = self::firstText($values, ['country', 'ident_cc']);
+        $values['lastname'] = self::firstText($values, ['lastname', 'surname']);
+        foreach (self::FORM_NUMBER_FIELDS as $field => $aliases) {
+            $values[$field] = self::firstText($values, $aliases);
+        }
+        return $values;
+    }
+
+    private static function firstText(array $values, array $keys): string
+    {
+        foreach ($keys as $key) {
+            $value = $values[$key] ?? '';
+            if (is_scalar($value) && trim((string) $value) !== '') {
+                return (string) $value;
+            }
+        }
+        return '';
     }
 
     public static function defaults(): array
@@ -187,10 +217,22 @@ SQL;
         foreach (['fields', 'extra_key', 'extra_value'] as $name) {
             if (isset($input[$name]) && !is_array($input[$name])) { throw new ApiException(422, 'invalid_contact', 'Invalid contact form fields.'); }
         }
+        $submitted = $input['fields'] ?? [];
+        $derived = [];
+        // vat_number is present on the grouped form, even when left blank. Older forms send native fields.
+        if (array_key_exists('vat_number', $submitted)) {
+            $country = $submitted['country'] ?? '';
+            $isFinnish = is_string($country) && strcasecmp($country, 'FI') === 0;
+            $derived = ['ident_cc' => $country, 'isfinnish' => $isFinnish ? '1' : '0', 'surname' => $submitted['lastname'] ?? ''];
+            foreach (self::FORM_NUMBER_FIELDS as $field => $aliases) {
+                $derived += array_fill_keys($aliases, $submitted[$field] ?? '');
+            }
+            $submitted = array_replace($submitted, $derived);
+        }
         $fields = [];
         foreach (ProfileParams::contactFields() as $field) {
             $fallback = in_array($field, self::HIDDEN_FORM_FIELDS, true) ? ($previous['fields'][$field] ?? '') : '';
-            $value = $input['fields'][$field] ?? $fallback;
+            $value = $submitted[$field] ?? $fallback;
             if (!is_string($value)) { throw new ApiException(422, 'invalid_contact', 'Contact fields must be text.'); }
             $fields[$field] = $value;
         }
@@ -207,10 +249,9 @@ SQL;
         }
         if (!isset($input['extra_key']) && !isset($input['extra_value'])) {
             // The shared form submits known parameters directly. Keep older values with no submitted field.
-            $submitted = array_intersect_key($fields, $input['fields'] ?? []);
-            $extra = array_diff_key($previous['extra'] ?? [], $submitted);
+            $extra = array_diff_key($previous['extra'] ?? [], array_intersect_key($fields, $submitted));
         }
-        return ['fields' => $fields, 'extra' => $extra];
+        return ['fields' => $fields, 'extra' => array_diff_key($extra, $derived)];
     }
 
     public static function submit(PDO $pdo, array $actor, string $id, array $input, string $ip): void
@@ -328,5 +369,24 @@ SQL;
             $data['fields']['firstname'] = $name[0]; $data['fields']['lastname'] = $name[1] ?? '';
         }
         foreach ($data['extra'] ?? [] as $key => $_) { if (isset($info[$key]) && is_scalar($info[$key])) { $data['extra'][$key] = (string) $info[$key]; } }
+        foreach (self::FORM_NUMBER_FIELDS as $aliases) {
+            $keys = array_fill_keys($aliases, true);
+            $reported = array_filter(array_intersect_key($info, $keys), 'is_scalar');
+            if ($reported === []) {
+                continue;
+            }
+            $value = self::firstText($reported, $aliases);
+            if ($value === '') {
+                // Clear every stored alias so an older value cannot prefill the grouped field.
+                $data['fields'] = array_diff_key($data['fields'] ?? [], $keys);
+                $data['extra'] = array_diff_key($data['extra'] ?? [], $keys);
+                continue;
+            }
+            $preferred = $aliases[0];
+            $data['fields'][$preferred] = $value;
+            if (isset($data['extra'][$preferred])) {
+                $data['extra'][$preferred] = $value;
+            }
+        }
     }
 }
