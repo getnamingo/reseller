@@ -655,10 +655,10 @@ at creation, so keep zones managed outside the reseller panel in a separate acco
 or project. Review the provider after a failed or uncertain DNS change.
 
 Set `DNS_NAMESERVERS` to the comma-separated registrar nameserver set.
-Registrar registration preselects the configured nameservers. Customers can
-also enter custom nameservers and glue. A DNS tab
-appears on a domain when its synced delegation matches that set. Use **Sync domain**
-to update the check. The zone editor publishes records through Cardo DNS, and the
+In registrar mode, customer and administrator registration forms preselect the
+configured nameservers and offer custom nameservers and glue. The selector uses
+`DNS_NAMESERVERS` even when DNS hosting is disabled. A DNS tab appears when a
+domain's synced delegation matches that set. Use **Sync domain** to update the check. The zone editor publishes records through Cardo DNS, and the
 domain's existing nameserver controls manage registrar delegation. Provider-generated
 and externally maintained records are managed at the provider. Available record
 operations and nameserver provisioning depend on the provider.

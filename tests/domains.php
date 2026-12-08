@@ -187,6 +187,39 @@ try {
     $adminList=(string)request('/admin/domains?batch='.$create['key'])->getBody();
     check(str_contains($adminList,'Operation results') && str_contains($adminList,'<th>Registry</th>') && str_contains($adminList,'<th>Reseller</th>'),'Admin list retains results, registry and reseller columns');
     check(str_contains($adminList,'2026-01-01') && str_contains($adminList,'2028-01-01') && str_contains($adminList,'clientTransferProhibited'),'Admin list shares cached dates and statuses');
+
+    $_ENV['DNS_NAMESERVERS'] = 'ns1.terbora.net,ns2.terbora.net';
+    $_ENV['PLATFORM_MODE'] = 'reseller';
+    check(!str_contains((string)request('/admin/domains')->getBody(), 'name="nameserver_mode"'),
+        'Reseller administration retains manual nameservers');
+    $_ENV['PLATFORM_MODE'] = 'registrar';
+    foreach (['/domains', '/admin/domains'] as $path) {
+        $form = (string)request($path)->getBody();
+        check(str_contains($form, 'name="nameserver_mode" value="registrar" checked')
+            && str_contains($form, 'name="nameserver_mode" value="custom"')
+            && str_contains($form, 'ns1.terbora.net') && str_contains($form, 'ns2.terbora.net'),
+            'Registrar administration can use the configured or custom nameservers at ' . $path);
+    }
+    $defaults = ['key' => Util::uuid(), 'action' => 'create', 'reseller_id' => $a,
+        'domains' => "with-defaults.com\nanother-default.com", 'nameserver_mode' => 'registrar', 'ns1' => 'ignored.example.net'];
+    check(request('/admin/domains', 'POST', $defaults)->getStatusCode() === 303, 'Admin can submit the default nameservers for bulk registration');
+    $custom = ['key' => Util::uuid(), 'action' => 'create', 'reseller_id' => $a,
+        'domains' => 'with-custom.com', 'nameserver_mode' => 'custom', 'ns1' => 'custom.example.net', 'ipv4_1' => '192.0.2.10'];
+    check(request('/admin/domains', 'POST', $custom)->getStatusCode() === 303, 'Admin can submit custom nameservers');
+    foreach ([$defaults['key'] => ['ns1.terbora.net', 'ns2.terbora.net'], $custom['key'] => ['custom.example.net']] as $batch => $expected) {
+        $ops = Domains::operations($pdo, $admin, $batch);
+        check(count($ops) === ($batch === $defaults['key'] ? 2 : 1), 'Registration keeps each submitted domain');
+        foreach ($ops as $op) {
+            $steps = array_column($op['data']['steps'], 'params', 'command');
+            check($steps['domain.create']['nss'] === $expected, 'Registration plan uses the selected nameservers');
+            check($steps['host.create']['ipaddress'] === ($batch === $custom['key'] ? '192.0.2.10' : ''),
+                'Only custom nameservers use submitted glue');
+        }
+    }
+    $_ENV['DNS_NAMESERVERS'] = '';
+    check(!str_contains((string)request('/admin/domains')->getBody(), 'name="nameserver_mode"'),
+        'Unconfigured defaults leave registrar administration on the manual fields');
+    unset($_ENV['PLATFORM_MODE'], $_ENV['DNS_NAMESERVERS']);
     $pdo->prepare("INSERT INTO object_ownership (registry_id,object_type,object_name,reseller_id,active) VALUES (?,'domain','unsynced.com',?,1)")->execute([$registry,$a]);
     $unsynced=array_values(array_filter(Domains::listing($pdo,$actor,1)['rows'],fn($r)=>$r['object_name']==='unsynced.com'))[0];
     check($unsynced['registered_at']===null && $unsynced['expires_at']===null && $unsynced['registry_statuses']===[],'Unsynced domains have no invented dates or registry statuses');

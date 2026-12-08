@@ -991,7 +991,7 @@ final class PanelController
             'version' => $version, 'batch' => $batch, 'page' => $this->page($request),
             'resellers' => $admin ? PanelData::rows($this->pdo, 'SELECT id, username FROM resellers ORDER BY username') : [],
             'retail_checkout' => $retail, 'purchase_invoicing' => $retail && Invoices::enabled(),
-            'registrar_nameservers' => $retail && $domain === null ? DomainParams::registrarNameservers() : [],
+            'registrar_nameservers' => $domain === null ? DomainParams::registrarNameservers() : [],
             'registration_form_open' => $cartListing !== null || ($retail && array_key_exists('register', $request->getQueryParams())),
             'registration_name' => $cartListing !== null ? $cartName
                 : ($retail && is_string($request->getQueryParams()['register'] ?? null) ? $request->getQueryParams()['register'] : ''),

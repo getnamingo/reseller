@@ -106,6 +106,7 @@ final class Domains
             $names = array_values(array_unique(array_map('strtolower', $names)));
             $routes = $domain === null ? PanelData::checkRoutes($pdo, $owner, $names)
                 : [['name' => $domain['object_name'], 'registry_id' => $domain['registry_id']]];
+            $registrarNameservers = $action === 'create' ? DomainParams::selectedRegistrarNameservers($input) : [];
             $prepared = [];
             foreach ($routes as $route) {
                 $row = ['id' => Util::uuid(), 'batch_id' => $key, 'reseller_id' => $owner, 'registry_id' => $route['registry_id'] ?? null,
@@ -119,7 +120,7 @@ final class Domains
                         AND status IN ('checkout','prepared','queued','processing','pending','unknown') LIMIT 1", [$owner, $row['registry_id'], $row['domainname']]);
                     $steps = str_starts_with($action, 'transfer-')
                         ? Transfers::plan($reg['profile'], substr($action, 9), $row['domainname'], $input)
-                        : DomainParams::plan($reg['profile'], $action, $row['domainname'], $input);
+                        : DomainParams::plan($reg['profile'], $action, $row['domainname'], $input, $registrarNameservers);
                     if ($busy && !self::followup($pdo, $owner, $row['registry_id'], $row['domainname'], $steps[0])) {
                         throw new ApiException(409, 'domain_busy', 'An existing operation must finish or be reconciled before another request.');
                     }
@@ -187,19 +188,7 @@ final class Domains
             }
             $profile = self::orderProfile($pdo, $registry, $owner);
             $years = DomainParams::years($input);
-            $registrarNameservers = [];
-            if ($action === 'create') {
-                $mode = $input['nameserver_mode'] ?? 'custom';
-                if (!in_array($mode, ['registrar', 'custom'], true)) {
-                    throw new ApiException(422, 'invalid_nameserver_mode', 'Choose registrar or custom nameservers.');
-                }
-                if ($mode === 'registrar') {
-                    $registrarNameservers = DomainParams::registrarNameservers();
-                    if ($registrarNameservers === []) {
-                        throw new ApiException(422, 'registrar_nameservers_unavailable', 'Registrar nameservers are unavailable. Reload the registration form.');
-                    }
-                }
-            }
+            $registrarNameservers = $action === 'create' ? DomainParams::selectedRegistrarNameservers($input) : [];
             $steps = $action === 'transfer-request'
                 ? Transfers::plan($profile, 'request', $name, $input, DomainParams::text($input, 'auth_code'))
                 : DomainParams::plan($profile, $action, $name, $input, $registrarNameservers);
