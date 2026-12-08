@@ -370,8 +370,16 @@ SQL;
         }
         foreach ($data['extra'] ?? [] as $key => $_) { if (isset($info[$key]) && is_scalar($info[$key])) { $data['extra'][$key] = (string) $info[$key]; } }
         foreach (self::FORM_NUMBER_FIELDS as $aliases) {
-            $value = self::firstText($info, $aliases);
+            $keys = array_fill_keys($aliases, true);
+            $reported = array_filter(array_intersect_key($info, $keys), 'is_scalar');
+            if ($reported === []) {
+                continue;
+            }
+            $value = self::firstText($reported, $aliases);
             if ($value === '') {
+                // Clear every stored alias so an older value cannot prefill the grouped field.
+                $data['fields'] = array_diff_key($data['fields'] ?? [], $keys);
+                $data['extra'] = array_diff_key($data['extra'] ?? [], $keys);
                 continue;
             }
             $preferred = $aliases[0];

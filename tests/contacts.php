@@ -322,6 +322,36 @@ try {
     ]);
     check(Contacts::formValues($cleared)['nin'] === '' && Contacts::formValues($cleared)['vat_number'] === '' && $cleared['extra'] === [],
         'Clearing a grouped input removes old values for its aliases from the form');
+    finish($groupedRow['registries'][$r1]['job_uuid'], ['id' => $grouped['fields']['id']]);
+    Contacts::get($pdo, $grouped['contact_id'], $actor);
+    $groupedPath = '/contacts/' . $grouped['contact_id'];
+    $sync = ['action' => 'sync', 'registry_id' => $r1];
+    check(request($groupedPath, 'POST', $sync + ['key' => Util::uuid()])->getStatusCode() === 303, 'Customer can sync the grouped contact');
+    $groupedRow = Contacts::get($pdo, $grouped['contact_id'], $actor);
+    finish($groupedRow['registries'][$r1]['job_uuid'], ['regNr' => '', 'orgno' => '0098765']);
+    $groupedRow = Contacts::get($pdo, $grouped['contact_id'], $actor);
+    $values = Contacts::formValues($groupedRow['data']);
+    check($values['vat_number'] === 'FI012345' && $values['nin'] === '0098765',
+        'Sync preserves an omitted VAT number and uses a populated identification alias when another is empty');
+
+    check(request($groupedPath, 'POST', $sync + ['key' => Util::uuid()])->getStatusCode() === 303, 'Customer can sync again');
+    $groupedRow = Contacts::get($pdo, $grouped['contact_id'], $actor);
+    finish($groupedRow['registries'][$r1]['job_uuid'], ['vatNr' => '', 'regNr' => '']);
+    $groupedRow = Contacts::get($pdo, $grouped['contact_id'], $actor);
+    $values = Contacts::formValues($groupedRow['data']);
+    check($values['vat_number'] === '' && $values['nin'] === '', 'Explicit empty aliases clear both grouped fields');
+    $resave = $grouped;
+    $resave['key'] = Util::uuid();
+    $resave['version'] = $groupedRow['version'];
+    $resave['fields']['vat_number'] = $values['vat_number'];
+    $resave['fields']['nin'] = $values['nin'];
+    check(request($groupedPath, 'POST', $resave)->getStatusCode() === 303, 'Customer can save after the registry clears its numbers');
+    $groupedRow = Contacts::get($pdo, $grouped['contact_id'], $actor);
+    $statement->execute([$groupedRow['registries'][$r1]['job_uuid']]);
+    $params = Ownership::params($statement->fetch());
+    $numberFields = ['vatno', 'vatNr', 'nin', 'registernumber', 'orgcode', 'regNr', 'orgno'];
+    check(array_intersect_key($params, array_fill_keys($numberFields, true)) === [],
+        'Resaving the cleared contact does not send obsolete registry numbers');
     // Reapply the current schema to a database without the contact table and repeat safely.
     $pdo->exec('DROP TABLE panel_contacts'); $pdo->exec("DELETE FROM schema_migrations WHERE version = '006_contacts'");
     $pdo->exec($schema);
