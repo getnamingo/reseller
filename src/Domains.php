@@ -146,8 +146,13 @@ final class Domains
         return (int) $actor['role'] === 1 && Config::get('PLATFORM_MODE') === 'registrar';
     }
 
-    public static function prepareOrder(PDO $pdo, array $actor, array $input, ?array $domain = null): string
-    {
+    public static function prepareOrder(
+        PDO $pdo,
+        array $actor,
+        array $input,
+        ?array $domain = null,
+        ?string $expectedRegistry = null,
+    ): string {
         $id = DomainParams::text($input, 'key');
         if (!Util::isUuid($id)) {
             throw new ApiException(422, 'invalid_key', 'Reload the form before submitting an order.');
@@ -164,7 +169,7 @@ final class Domains
         $hash = $action === 'create'
             ? hash('sha256', Util::canonicalJson($input))
             : bin2hex(Crypto::hmac(Util::canonicalJson([$input, $domain['registry_id'] ?? null, $name])));
-        return self::withAccountLock($pdo, $owner, static function () use ($pdo, $actor, $input, $id, $name, $owner, $hash, $action, $domain): string {
+        return self::withAccountLock($pdo, $owner, static function () use ($pdo, $actor, $input, $id, $name, $owner, $hash, $action, $domain, $expectedRegistry): string {
             $existing = PanelData::rows($pdo, 'SELECT reseller_id, request_hash, order_price FROM panel_domain_operations WHERE id = ?', [$id])[0] ?? null;
             if ($existing !== null) {
                 if ($existing['reseller_id'] !== $owner || $existing['order_price'] === null || !hash_equals($existing['request_hash'], $hash)) {
@@ -176,6 +181,9 @@ final class Domains
             if ($registry === null) {
                 $route = PanelData::checkRoutes($pdo, $owner, [$name])[0];
                 $registry = $route['registry_id'] ?? throw new ApiException(422, 'domain_unavailable', $route['reason']);
+            }
+            if ($expectedRegistry !== null && $expectedRegistry !== $registry) {
+                throw new ApiException(409, 'domain_route_changed', 'This domain is no longer available through the storefront registry.');
             }
             $profile = self::orderProfile($pdo, $registry, $owner);
             $years = DomainParams::years($input);

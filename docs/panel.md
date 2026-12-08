@@ -13,6 +13,7 @@ In this guide:
 - [Registration and password recovery](#registration-and-password-recovery)
 - [Authenticator apps and passkeys](#authenticator-apps-and-passkeys)
 - [Reseller account and access](#reseller-account-and-access)
+- [Public registrar storefront](#public-registrar-storefront)
 - [Stripe payments and domain orders](#stripe-payments-and-domain-orders)
 - [Expiry reminders and automatic renewal](#expiry-reminders-and-automatic-renewal)
 - [Deposit and job administration](#deposit-and-job-administration)
@@ -235,6 +236,29 @@ Tabler data grid, followed by the full **Registry and TLD access** table. The ta
 retains registry UUID/profile and all registry/access/TLD permission flags. Both sections
 are scoped to the signed-in reseller and remain read-only. The separate Access menu
 item is removed, and `/access` redirects to `/account` for existing bookmarks.
+
+### Public registrar storefront
+
+In registrar mode, enable at least one registry and TLD and mark both **Allow public signup**.
+Set global registration prices for the terms you want to sell in `PANEL_REGISTRATION_CURRENCY`.
+Signed-out visitors then land on **Domain search** at `/search`, with links to **Domain pricing**
+at `/pricing` and the cart at `/cart`. The public catalog lists enabled public TLDs and global
+pricing in the signup currency. An extension needs a registration price to be searchable and
+purchasable. Resolve duplicate public extensions before listing them for sale.
+
+Guest searches check up to five names at a time through the existing EPP service. The worker
+prioritizes authenticated jobs, shares short-lived check results and rate-limits guest requests.
+Visitors can add up to five domains to the cart and sign in or create an account. The cart stays
+in the same browser for up to 24 hours. Configure the account email settings above to offer
+sign-up from the cart.
+
+Customers continue one domain at a time through registration details and the existing order
+review. Availability, account access, final pricing and tax are checked there. Existing
+customers need their normal registry and TLD grants. New signups receive the public grants.
+The standard installer and upgrader apply the guest search table migration. Restart the API
+service after changing `PLATFORM_MODE` so the worker picks up the new setting.
+
+Run `php8.5 tests/storefront.php` with the usual disposable `TEST_MYSQL_*` settings.
 
 ### Stripe payments and domain orders
 

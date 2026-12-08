@@ -1,0 +1,43 @@
+{% extends 'layouts/storefront.twig' %}
+{% macro price(rate, term = false) %}
+  {% if rate %}
+    <span class="text-nowrap">{{ rate.display }}</span>
+    {% if term %}<span class="d-block text-secondary small">per {{ rate.period == 1 ? 'year' : rate.period ~ ' years' }}</span>{% endif %}
+  {% else %}
+    <span class="text-secondary" title="No public price configured">—</span>
+  {% endif %}
+{% endmacro %}
+{% block content %}
+<div class="page-header mb-4">
+  <div class="row g-3 align-items-center">
+    <div class="col"><h1 class="page-title mb-1">Domain pricing</h1><p class="text-secondary mb-0">Compare prices across our public domain extensions.</p></div>
+    <div class="col-auto"><a class="btn btn-primary" href="/search">Search domains</a></div>
+  </div>
+</div>
+<div class="card mb-3">
+  <div class="card-header d-flex flex-wrap justify-content-between gap-2">
+    <span class="text-secondary" role="status" data-pricing-count>{{ catalog|length }} {{ catalog|length == 1 ? 'extension' : 'extensions' }}</span>
+    <div><label class="visually-hidden" for="pricing-filter">Filter domain extensions</label><input class="form-control" type="search" id="pricing-filter" placeholder="Filter extensions" data-pricing-filter hidden></div>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <caption class="visually-hidden">Public prices by domain extension</caption>
+      <thead><tr><th scope="col">Extension</th><th scope="col">Register</th><th scope="col">Renew</th><th scope="col">Transfer</th>{% if show_restore %}<th scope="col">Restore</th>{% endif %}<th scope="col">Registration terms</th></tr></thead>
+      <tbody>
+      {% for zone in catalog %}
+        <tr data-pricing-extension="{{ zone.tld }}">
+          <th scope="row" class="fs-4 fw-bold">.{{ zone.tld }}</th>
+          <td>{{ _self.price(zone.registration|first, true) }}</td>
+          <td>{{ _self.price(zone.renewal, true) }}</td>
+          <td>{{ _self.price(zone.transfer) }}</td>
+          {% if show_restore %}<td>{{ _self.price(zone.restore) }}</td>{% endif %}
+          <td>{% if zone.registration %}{{ zone.registration|keys|join(', ') }} {{ zone.registration|keys == [1] ? 'year' : 'years' }}{% else %}<span class="text-secondary">—</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+        <tr data-pricing-empty{% if catalog %} hidden{% endif %}><td colspan="{{ show_restore ? 6 : 5 }}" class="text-center text-secondary py-4">No matching extensions.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+<p class="text-secondary">Registration and renewal show the price for the shortest listed term. Other terms can have different prices. Taxes and account-specific pricing are applied at checkout.</p>
+{% endblock %}

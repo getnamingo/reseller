@@ -44,6 +44,9 @@ final class Queue
         $inflight = (int) $pdo->query("SELECT COUNT(*) FROM epp_jobs WHERE status = 'processing'
             OR status IN ('queued', 'pending') AND dispatch_until > UTC_TIMESTAMP(6)")->fetchColumn();
         $inflight += (int) $pdo->query('SELECT COUNT(*) FROM object_ownership WHERE check_until > UTC_TIMESTAMP(6)')->fetchColumn();
+        $storefront = Config::get('PLATFORM_MODE') === 'registrar';
+        $publicCheckInFlight = $storefront && PublicDomainChecks::inflight($pdo);
+        $inflight += (int) $publicCheckInFlight;
         $batch = min($batch, max(0, $maximum - $inflight));
         if ($batch === 0) { return 0; }
         $lease = max(5, Config::int('API_DISPATCH_LEASE_SECONDS', 60));
@@ -78,6 +81,9 @@ final class Queue
                 $pdo->prepare("UPDATE object_ownership SET next_check_at = UTC_TIMESTAMP(6) + INTERVAL 5 SECOND, check_until = NULL WHERE registry_id = ? AND object_type = 'domain' AND object_name = ? AND reseller_id = ? AND domain_state = 'deleted'")
                     ->execute([$row['registry_id'], $row['object_name'], $row['reseller_id']]);
             } else { ++$count; }
+        }
+        if ($storefront && !$publicCheckInFlight && $count < $batch) {
+            $count += PublicDomainChecks::dispatch($pdo, $send);
         }
         return $count;
     }

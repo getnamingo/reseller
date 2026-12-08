@@ -92,6 +92,12 @@ final class PanelController
                 PanelSession::csrf($input['csrf'] ?? null, $request->getHeaderLine('Origin'));
             }
             $this->user = PanelSession::user($this->pdo);
+            if (in_array($path, ['/search', '/pricing', '/cart'], true)) {
+                return $this->storefront($request, $response->withHeader('Cache-Control', 'private, no-store'), $input, $ip);
+            }
+            if ($path === '/' && $method === 'GET' && $this->user === null && Storefront::enabled($this->pdo)) {
+                return $this->redirect($response, '/search');
+            }
             if (in_array($path, ['/terms', '/privacy'], true)) {
                 if ($method !== 'GET') {
                     throw new ApiException(405, 'method_not_allowed', 'This page is read-only.');
@@ -112,20 +118,21 @@ final class PanelController
                 return $this->accountAccess($request, $response, $accountPage, $input, $ip);
             }
             if (preg_match('#^/(login/passkey|account/security/(?:passkey|confirm))/(options|verify)$#D', $path, $match)) {
-                return $this->passkeyAction($response, $method, $match[1], $match[2], $input, $ip);
+                return $this->passkeyAction($request, $response, $method, $match[1], $match[2], $input, $ip);
             }
             if ($path === '/login') {
                 if ($this->user !== null) {
-                    return $this->redirect($response, '/');
+                    return $this->redirect($response, $this->loginDestination($request));
                 }
                 if ($method === 'POST') {
                     if (!is_string($input['username'] ?? null) || !is_string($input['password'] ?? null)) {
                         throw new ApiException(422, 'invalid_login', 'Enter your username and password.');
                     }
                     PanelSession::login(Auth::login($this->pdo, $input['username'], $input['password'], $ip, $input['totp'] ?? null));
-                    return $this->redirect($response, '/');
+                    return $this->redirect($response, $this->loginDestination($request));
                 }
-                return $this->render($response, 'login.twig', ['title' => 'Sign in', 'passkeys_available' => PanelPasskeys::available()]);
+                return $this->render($response, 'login.twig', ['title' => 'Sign in', 'passkeys_available' => PanelPasskeys::available(),
+                    'storefront_enabled' => Storefront::enabled($this->pdo)]);
             }
             if ($this->user === null) {
                 return $this->redirect($response, '/login');
@@ -349,7 +356,9 @@ final class PanelController
                 ['title' => $path === '/login' ? 'Sign in' : 'Request could not be completed', 'error' => $e->getMessage(),
                     'passkeys_available' => $path === '/login' && PanelPasskeys::available(),
                     'show_totp' => in_array($e->errorCode, ['totp_required', 'invalid_totp'], true),
-                    'login_username' => is_string($input['username'] ?? null) && strlen($input['username']) <= 64 ? $input['username'] : '']);
+                    'login_username' => is_string($input['username'] ?? null) && strlen($input['username']) <= 64 ? $input['username'] : '',
+                    'return_path' => $path === '/cart' || ($path === '/domains' && isset($input['cart_domain'])) ? '/cart' : null,
+                    'billing_incomplete' => $e->errorCode === 'billing_incomplete']);
         } catch (PDOException $e) {
             error_log('panel.database_error sqlstate=' . $e->getCode());
             return $this->render($response->withStatus(409), 'error.twig', ['title' => 'Change could not be saved',
@@ -367,6 +376,109 @@ final class PanelController
             error_log('panel.request_failed type=' . get_class($e));
             return $this->render($response->withStatus(503), 'error.twig', ['title' => 'Service unavailable', 'error' => 'The request could not be completed.']);
         }
+    }
+
+
+    private function cart(ServerRequestInterface $request): array
+    {
+        return Config::get('PLATFORM_MODE') === 'registrar'
+            ? Storefront::readCart($request->getCookieParams()[Storefront::cookieName()] ?? null) : [];
+    }
+
+    private function loginDestination(ServerRequestInterface $request): string
+    {
+        if ($this->cart($request) !== [] && Storefront::enabled($this->pdo)
+            && (int) (PanelSession::user($this->pdo)['role'] ?? 0) === 1) {
+            return '/cart';
+        }
+        return '/';
+    }
+
+    private function storefront(ServerRequestInterface $request, ResponseInterface $response, array $input, string $ip): ResponseInterface
+    {
+        $path = $this->requestPath;
+        $post = $request->getMethod() === 'POST';
+        $query = $request->getQueryParams();
+        if (!Storefront::enabled($this->pdo)) {
+            throw new ApiException(404, 'not_found', 'Page was not found.');
+        }
+        $catalog = Storefront::catalog($this->pdo);
+        $cart = $this->cart($request);
+        $data = ['cart_count' => count($cart), 'path' => $path];
+        if ($path === '/pricing') {
+            if ($post) {
+                throw new ApiException(405, 'method_not_allowed', 'This page is read-only.');
+            }
+            return $this->render($response, 'storefront_pricing.twig', $data + ['title' => 'Domain pricing', 'catalog' => $catalog,
+                'show_restore' => array_filter(array_column($catalog, 'restore')) !== []]);
+        }
+        if ($path === '/cart') {
+            return $this->storefrontCart($response, $data, $input, $catalog, $cart, $post);
+        }
+        $search = $_SESSION['public_domain_search'] ?? ['query' => '', 'names' => []];
+        if ($post) {
+            try {
+                $name = Storefront::domain($input['domain'] ?? null);
+                $names = Storefront::candidates($catalog, $name);
+                PublicDomainChecks::submit($this->pdo, $catalog, $names, $ip);
+                $_SESSION['public_domain_search'] = ['query' => $name, 'names' => $names];
+                return $this->redirect($response, '/search');
+            } catch (ApiException $e) {
+                return $this->render($response->withStatus($e->httpStatus), 'storefront_search.twig', $data + [
+                    'title' => 'Domain search', 'error' => $e->getMessage(), 'results' => [],
+                    'search' => is_string($input['domain'] ?? null) ? mb_substr($input['domain'], 0, 253) : '',
+                ]);
+            }
+        }
+
+        $results = [];
+        foreach ($search['names'] as $name) {
+            $listing = Storefront::listing($catalog, $name);
+            $status = $listing === null ? 'unsupported' : ($listing['registration'] === [] ? 'unpriced'
+                : PublicDomainChecks::status($this->pdo, $listing, $name));
+            $results[$name] = ['status' => $status, 'listing' => $listing];
+        }
+        if (($query['status'] ?? null) === '1') {
+            $response->getBody()->write(Util::json((object) array_map(fn ($row) => $row['status'], $results)));
+            return $response->withHeader('Content-Type', 'application/json');
+        }
+        return $this->render($response, 'storefront_search.twig', $data + ['title' => 'Domain search',
+            'search' => $search['query'], 'results' => $results, 'cart' => $cart]);
+    }
+
+    private function storefrontCart(ResponseInterface $response, array $data, array $input, array $catalog, array $cart, bool $post): ResponseInterface
+    {
+        if ($post) {
+            $name = Ownership::name($input['domain'] ?? null, 'domain');
+            if (($input['action'] ?? null) === 'remove') {
+                unset($cart[$name]);
+            } elseif (($input['action'] ?? null) === 'add') {
+                $years = DomainParams::years($input);
+                $listing = Storefront::listing($catalog, $name);
+                if ($listing === null || !isset($listing['registration'][$years])
+                    || !in_array($name, $_SESSION['public_domain_search']['names'] ?? [], true)
+                    || PublicDomainChecks::status($this->pdo, $listing, $name) !== 'available') {
+                    throw new ApiException(422, 'domain_unavailable', 'Search for the domain again to confirm the registration term and availability.');
+                }
+                if (!isset($cart[$name]) && count($cart) >= Storefront::CART_LIMIT) {
+                    throw new ApiException(422, 'cart_full', 'Your cart can hold up to five domains. Remove one before adding another.');
+                }
+                $cart[$name] = $years;
+            } else {
+                throw new ApiException(422, 'invalid_cart_action', 'Choose a cart action.');
+            }
+            return $this->redirect($response->withAddedHeader('Set-Cookie', Storefront::cartCookie($cart)), '/cart');
+        }
+
+        $items = [];
+        foreach ($cart as $name => $years) {
+            $listing = Storefront::listing($catalog, $name);
+            $price = $listing['registration'][$years] ?? null;
+            $items[$name] = ['years' => $years, 'price' => $price,
+                'can_checkout' => $price !== null && $this->user !== null && Domains::checkoutEnabled($this->user)
+                    && Storefront::canCheckout($this->pdo, $this->user['id'], $name, $listing)];
+        }
+        return $this->render($response, 'storefront_cart.twig', $data + ['title' => 'Your cart', 'items' => $items]);
     }
 
 
@@ -497,7 +609,7 @@ final class PanelController
         ]);
     }
 
-    private function passkeyAction(ResponseInterface $response, string $method, string $route, string $step, array $input, string $ip): ResponseInterface
+    private function passkeyAction(ServerRequestInterface $request, ResponseInterface $response, string $method, string $route, string $step, array $input, string $ip): ResponseInterface
     {
         try {
             if ($method !== 'POST') {
@@ -515,7 +627,7 @@ final class PanelController
                 $result = $this->passkeys->options($flow, $this->user, $ip);
             } else {
                 $this->passkeys->verify($flow, $this->user, $input, $ip);
-                $result = ['location' => $flow === 'login' ? '/' : '/account/security'];
+                $result = ['location' => $flow === 'login' ? $this->loginDestination($request) : '/account/security'];
             }
         } catch (ApiException $e) {
             $result = ['error' => $e->getMessage()];
@@ -810,12 +922,39 @@ final class PanelController
         $domain = $registry === null ? null : Domains::owned($this->pdo, $actor, $registry, $name);
         $url = $domain === null ? $path : $path . '/' . $domain['registry_id'] . '/' . $domain['object_name'];
         $retail = !$admin && Domains::checkoutEnabled($this->user);
+        $cart = [];
+        $cartName = '';
+        $cartListing = null;
+        if ($retail && $domain === null) {
+            $cart = $this->cart($request);
+            $cartName = $request->getMethod() === 'POST' ? ($input['cart_domain'] ?? '') : ($request->getQueryParams()['cart'] ?? '');
+            if (!is_string($cartName) || !isset($cart[$cartName])) {
+                $cartName = '';
+            }
+            if ($cartName !== '') {
+                $cartListing = Storefront::listing(Storefront::catalog($this->pdo), $cartName);
+                if ($cartListing === null || !isset($cartListing['registration'][$cart[$cartName]])
+                    || !Storefront::canCheckout($this->pdo, $this->user['id'], $cartName, $cartListing)) {
+                    $_SESSION['flash'] = 'This domain or registration term is no longer available for your account.';
+                    return $this->redirect($response, '/cart');
+                }
+            }
+        }
         if ($request->getMethod() === 'POST') {
             if ($retail && $domain === null) {
                 if (($input['action'] ?? null) !== 'create') {
                     throw new ApiException(422, 'invalid_action', 'Choose a domain registration.');
                 }
-                return $this->redirect($response, '/orders/' . Domains::prepareOrder($this->pdo, $actor, $input));
+                if ($cartListing !== null) {
+                    $input['domains'] = $cartName;
+                    $input['years'] = $cart[$cartName];
+                }
+                $order = Domains::prepareOrder($this->pdo, $actor, $input, expectedRegistry: $cartListing['registry_id'] ?? null);
+                if ($cartListing !== null) {
+                    unset($cart[$cartName]);
+                    $response = $response->withAddedHeader('Set-Cookie', Storefront::cartCookie($cart));
+                }
+                return $this->redirect($response, '/orders/' . $order);
             }
             if ($domain !== null && ($input['action'] ?? null) === 'auto-renew') {
                 if (!$retail) {
@@ -853,8 +992,12 @@ final class PanelController
             'resellers' => $admin ? PanelData::rows($this->pdo, 'SELECT id, username FROM resellers ORDER BY username') : [],
             'retail_checkout' => $retail, 'purchase_invoicing' => $retail && Invoices::enabled(),
             'registrar_nameservers' => $retail && $domain === null ? DomainParams::registrarNameservers() : [],
-            'registration_form_open' => $retail && array_key_exists('register', $request->getQueryParams()),
-            'registration_name' => $retail && is_string($request->getQueryParams()['register'] ?? null) ? $request->getQueryParams()['register'] : '',
+            'registration_form_open' => $cartListing !== null || ($retail && array_key_exists('register', $request->getQueryParams())),
+            'registration_name' => $cartListing !== null ? $cartName
+                : ($retail && is_string($request->getQueryParams()['register'] ?? null) ? $request->getQueryParams()['register'] : ''),
+            'cart_domain' => $cartListing !== null ? $cartName : null,
+            'cart_years' => $cart[$cartName] ?? null,
+            'storefront_enabled' => $retail && $domain === null && Storefront::enabled($this->pdo),
         ];
         if ($domain !== null) {
             $allOps = $batch === null ? $ops : Domains::operations($this->pdo, $actor, null, $domain);

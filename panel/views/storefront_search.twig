@@ -1,0 +1,58 @@
+{% extends 'layouts/storefront.twig' %}
+{% block content %}
+<div class="card">
+  <div class="card-body p-3 p-sm-5">
+    <div class="text-center mx-auto my-3 my-sm-4">
+      <h1 class="h1 mb-2">Find your next domain</h1>
+      <p class="text-secondary mb-4">Enter a name to check availability and see registration prices.</p>
+      <form method="post" action="/search" class="d-flex flex-column flex-sm-row gap-2 mx-auto storefront-search">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label for="domain-search" class="visually-hidden">Domain name</label>
+        <input type="search" class="form-control form-control-lg flex-grow-1" id="domain-search" name="domain" value="{{ search }}" placeholder="example.com" maxlength="253" autocapitalize="off" spellcheck="false" required>
+        <button class="btn btn-lg btn-primary">Search domains</button>
+      </form>
+    </div>
+    {% if search and not error %}
+    <div class="vstack gap-2 mt-4" data-search-results>
+      {% for name, row in results %}
+        {% set listing = row.listing %}
+        <article class="card card-sm storefront-result{% if row.status == 'available' %} border-success{% endif %}" data-domain-result="{{ name }}" data-status="{{ row.status }}">
+          <form method="post" action="/cart" class="card-body">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="domain" value="{{ name }}">
+            <div class="row g-3 align-items-center">
+              <div class="col-12 col-lg storefront-domain">
+                <h2 class="h3 mb-1">{{ name }}</h2>
+                <span class="badge {{ row.status == 'available' ? 'bg-green-lt' : (row.status == 'pending' ? 'bg-blue-lt' : 'bg-secondary-lt') }}" data-availability role="status">
+                  {{ {'available':'Available', 'pending':'Checking availability', 'unavailable':'Unavailable', 'unsupported':'Extension unavailable', 'unpriced':'Price unavailable', 'unknown':'Could not confirm availability'}[row.status] }}
+                </span>
+              </div>
+              {% if listing.registration %}
+              <div class="col-auto"><label class="visually-hidden" for="term-{{ loop.index }}">Registration term for {{ name }}</label>
+                <select class="form-select" name="years" id="term-{{ loop.index }}" data-term>
+                  {% for years, price in listing.registration %}
+                    <option value="{{ years }}" data-price="{{ price.display }}" data-term-label="{{ years }} {{ years == 1 ? 'year' : 'years' }}"{% if cart[name] is defined and cart[name] == years %} selected{% endif %}>{{ years }} {{ years == 1 ? 'year' : 'years' }} · {{ price.display }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="col-auto">
+                <strong class="h3 mb-0 text-primary" data-term-price hidden></strong>
+                {% if listing.renewal %}<div class="small text-secondary">Renews at {{ listing.renewal.display }} / {{ listing.renewal.period }} {{ listing.renewal.period == 1 ? 'year' : 'years' }}</div>{% endif %}
+              </div>
+              <div class="col-12 col-sm-auto">
+                <button class="btn btn-primary" name="action" value="add" data-add-to-cart{% if row.status != 'available' %} disabled{% endif %}>{{ cart[name] is defined ? 'Update cart' : 'Add to cart' }}</button>
+              </div>
+              {% endif %}
+            </div>
+          </form>
+        </article>
+      {% else %}
+        <p class="text-secondary mb-0">No extensions have a public registration price yet.</p>
+      {% endfor %}
+    </div>
+    <p class="small text-secondary mt-3 mb-0">Availability and final prices are confirmed at checkout. Listed prices exclude applicable taxes.</p>
+    <noscript><p class="mt-2 mb-0"><a href="/search">Refresh availability results</a></p></noscript>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
