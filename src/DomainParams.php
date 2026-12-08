@@ -60,11 +60,33 @@ final class DomainParams
 
     public static function registrarNameservers(): array
     {
+        if (Config::get('PLATFORM_MODE') !== 'registrar') {
+            return [];
+        }
         try {
             return array_map(static fn (string $name): string => Ownership::name($name, 'domain'), DnsZones::nameservers());
         } catch (ApiException) {
             return [];
         }
+    }
+
+    public static function selectedRegistrarNameservers(array $input): array
+    {
+        if (Config::get('PLATFORM_MODE') !== 'registrar') {
+            return [];
+        }
+        $mode = $input['nameserver_mode'] ?? 'custom';
+        if ($mode === 'custom') {
+            return [];
+        }
+        if ($mode !== 'registrar') {
+            throw new ApiException(422, 'invalid_nameserver_mode', 'Choose registrar or custom nameservers.');
+        }
+        $nameservers = self::registrarNameservers();
+        if ($nameservers === []) {
+            throw new ApiException(422, 'registrar_nameservers_unavailable', 'Registrar nameservers are unavailable. Reload the registration form.');
+        }
+        return $nameservers;
     }
 
     public static function text(array $input, string $key): string
