@@ -271,7 +271,7 @@ final class PanelController
                 if ($method === 'GET' && preg_match('#^/admin/jobs/([a-f0-9-]{36})$#D', $path, $match)) {
                     $job = Ledger::fetchJob($this->pdo, $match[1]);
                     $owner = PanelData::rows($this->pdo, 'SELECT r.id, r.username FROM resellers r JOIN epp_jobs j ON j.reseller_id = r.id WHERE j.id = ?', [$match[1]])[0];
-                    return $this->render($response, 'job.twig', ['title' => 'Investigate job', 'job' => $job, 'admin_job' => true, 'owner' => $owner,
+                    return $this->render($response, 'job.twig', ['title' => $this->labels['admin_job_details'], 'job' => $job, 'admin_job' => true, 'owner' => $owner,
                         'result' => json_encode($job['result'], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
                 }
                 $section = substr($path, 7);
@@ -342,7 +342,7 @@ final class PanelController
             }
             if (preg_match('#^/jobs/([a-f0-9-]{36})$#D', $path, $matches)) {
                 $job = $this->api->detail($_SESSION['api_token'], $matches[1]);
-                return $this->render($response, 'job.twig', ['title' => 'Job details', 'job' => $job, 'key' => Util::uuid(),
+                return $this->render($response, 'job.twig', ['title' => $this->labels['job_details'], 'job' => $job, 'key' => Util::uuid(),
                     'result' => json_encode($job['result'] ?? null, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
             }
             if (preg_match('#^/checks/([a-f0-9-]{36})$#D', $path, $matches)) {
@@ -537,7 +537,7 @@ final class PanelController
             return $this->openCheckout($response, $service, $payment, $path);
         }
         return $this->render($response->withHeader('Cache-Control', 'no-store'), 'payment.twig', [
-            'title' => 'Wallet payment', 'payment' => $payment, 'stripe_enabled' => StripeGateway::enabled(),
+            'title' => $this->labels['wallet_payment'], 'payment' => $payment, 'stripe_enabled' => StripeGateway::enabled(),
         ]);
     }
 
@@ -1156,7 +1156,7 @@ final class PanelController
             case '/jobs':
                 $filters = array_intersect_key($query, array_flip(['status', 'command', 'registry_uuid', 'source'])) + ['source' => 'requested'];
                 $listing = SelfService::listing($this->pdo, $id, 'jobs', $filters + ['limit' => 50, 'offset' => $offset]);
-                return $this->render($response, 'jobs.twig', $data + ['title' => 'Job history', 'rows' => $listing['data'],
+                return $this->render($response, 'jobs.twig', $data + ['title' => $this->labels['job_history'], 'rows' => $listing['data'],
                     'paginate' => true, 'next' => $listing['pagination']['has_more'], 'filters' => $filters,
                     'query' => http_build_query($filters), 'commands' => array_column(CommandCatalog::all(), 'command'),
                     'statuses' => ['queued', 'processing', 'succeeded', 'rejected', 'unknown', 'pending']]);
@@ -1182,7 +1182,7 @@ final class PanelController
                 unset($group);
                 return $this->render($response, 'prices.twig', $data + ['title' => $this->labels['prices'], 'price_groups' => $groups]);
             case '/wallet':
-                $data += ['title' => 'Wallet and ledger', 'rows' => PanelData::rows($this->pdo,
+                $data += ['title' => $this->labels['wallet_title'], 'rows' => PanelData::rows($this->pdo,
                     "SELECT kind, available_delta, held_delta, available_after, held_after, currency, description, created_at FROM ledger_entries WHERE reseller_id = ? ORDER BY created_at DESC, id DESC LIMIT 51 OFFSET {$offset}", [$id]),
                     'columns' => ['kind' => 'Type', 'available_delta' => 'Available change', 'held_delta' => 'Held change', 'available_after' => 'Available after', 'held_after' => 'Held after', 'currency' => 'Currency', 'description' => 'Description', 'created_at' => 'Date'],
                     'deposits' => PanelData::rows($this->pdo, 'SELECT id, client_reference, amount, currency, status, created_at FROM deposit_requests WHERE reseller_id = ? ORDER BY created_at DESC LIMIT 50', [$id]), 'deposit_reference' => Util::uuid(), 'paginate' => true,
@@ -1257,6 +1257,7 @@ final class PanelController
         $title = match ($section) {
             'resellers' => $this->labels['accounts'],
             'prices' => $this->labels['prices'],
+            'jobs' => $this->labels['admin_jobs'],
             default => 'Manage ' . $section,
         };
         $data = ['title' => $title, 'section' => $section, 'page' => $page, 'path' => '/admin/' . $section,

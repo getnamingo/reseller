@@ -88,17 +88,23 @@ try {
     PanelSession::login(Auth::login($pdo, 'admin', $password, '127.0.0.1'));
     $resellerList = html('/admin/resellers');
     check(str_contains($resellerList, '>Resellers</h1>') && str_contains($resellerList, '>Add reseller<'), 'Reseller list and add labels');
-    check(str_contains($resellerList, '>Registrar administration<'), 'Registrar administration in reseller mode');
+    check(str_contains($resellerList, '>Administration<'), 'Administration in reseller mode');
+    check(preg_match('~href="/dns">\s*<span class="nav-link-icon[^"]*">\s*<svg~', $resellerList) === 1
+        && preg_match('~href="/admin/support">\s*<span class="nav-link-icon[^"]*">\s*<svg~', $resellerList) === 1,
+        'DNS and Support show the shared menu icons');
+    check(str_contains(html('/jobs'), '>Job history</h1>') && str_contains(html('/wallet'), '>Wallet and ledger</h1>'),
+        'Reseller job and wallet headings keep their existing terms');
     check(str_contains(html('/admin/prices'), '>Wholesale prices</h1>'), 'Reseller admin pricing heading');
 
     $_ENV['PLATFORM_MODE'] = 'registrar';
     $panel = new PanelController($pdo, $view, $api);
     $customerList = html('/admin/resellers');
     check(str_contains($customerList, '>Customers</h1>') && str_contains($customerList, '>Add customer<'), 'Customer list and add labels');
-    check(str_contains($customerList, '>Registrar administration<'), 'Registrar administration in registrar mode');
+    check(str_contains($customerList, '>Administration<'), 'Administration in registrar mode');
     check(str_contains($customerList, 'href="/admin/resellers/' . $reseller . '"'), 'Customer list links to existing accounts');
     check(str_contains(html('/admin/resellers/' . $reseller), 'Manage customer: reseller'), 'Customer edit uses the existing account');
     check(str_contains(html('/admin/prices'), '>Domain prices</h1>'), 'Registrar admin pricing heading');
+    check(str_contains(html('/admin/jobs'), '>Activity</h1>'), 'Admin jobs becomes Activity in registrar mode');
 
     $_ENV['PLATFORM_MODE'] = 'reseller';
     $panel = new PanelController($pdo, $view, $api);
@@ -158,6 +164,19 @@ try {
     $panel = new PanelController($pdo, $view, $api);
     check(str_contains(html('/account'), '>My account</h1>'), 'Registrar account heading');
     check(str_contains(html('/prices'), '>Domain prices</h1>'), 'Registrar price heading');
+    $activity = html('/jobs');
+    check(str_contains($activity, '>Activity</h1>') && preg_match('~href="/jobs">\s*Activity\s*</a>~', $activity) === 1,
+        'Registrar account uses Activity in the menu and page heading');
+    $wallet = html('/wallet');
+    check(str_contains($wallet, '>Balance and payments</h1>') && preg_match('~href="/wallet">\s*Balance and payments\s*</a>~', $wallet) === 1,
+        'Registrar account uses Balance and payments in the menu and page heading');
+    $registration = html('/domains?register=');
+    check(str_contains($registration, '>Contact names</h3>') && str_contains($registration, 'placeholder="Contact name (optional)"')
+        && str_contains($registration, '>Advanced settings</summary>'),
+        'Registrar registration uses plain-language contact and advanced settings labels');
+    PanelSession::login(Auth::login($pdo, 'admin', $password, '127.0.0.2'));
+    check(str_contains(html('/admin/jobs/' . $done), '>Operation results</summary>'), 'Registrar job response uses Operation results');
+    PanelSession::login(Auth::login($pdo, 'reseller', $password, '127.0.0.2'));
     check(str_contains(InvoiceDocument::emailHtml([]), 'in your customer panel.'), 'Registrar invoice email branding');
     check(request('/admin/resellers')->getStatusCode() === 403, 'Customers retain role-1 permissions');
     foreach (['prices', 'deposits', 'jobs'] as $section) { check(request('/admin/' . $section)->getStatusCode() === 403 && request('/admin/' . $section, 'POST', ['action' => 'deposit.approve', 'id' => $pageDeposit, 'confirmed' => '1'])->getStatusCode() === 403, 'Non-admin cannot read or act on ' . $section); }

@@ -23,7 +23,7 @@
 {% else %}<select class="form-select" name="years">{% for i in 1..10 %}<option>{{ i }}</option>{% endfor %}</select>{% endif %}
 </label></div></div>
 {% if cart_domain %}<a class="d-inline-block mt-2" href="/cart">Back to cart</a>{% endif %}
-<h3 class="mt-4">Contacts</h3><div class="row g-3">{% for field, label in {'registrant':'Registrant (owner)', 'admin':'Administrative contact', 'tech':'Technical contact', 'billing':'Billing contact'} %}<div class="col-md-6"><label class="form-label">{{ label }}<input class="form-control" name="{{ field }}" placeholder="Registry contact ID (optional)"></label></div>{% endfor %}</div><div class="form-hint">Use contact IDs belonging to this account in the target registry. Registry policy determines which roles are required. Each domain receives an automatically generated authorization code.</div>
+<h3 class="mt-4">{{ labels.contact_names }}</h3><div class="row g-3">{% for field, label in {'registrant':'Registrant (owner)', 'admin':'Administrative contact', 'tech':'Technical contact', 'billing':'Billing contact'} %}<div class="col-md-6"><label class="form-label">{{ label }}<input class="form-control" name="{{ field }}" placeholder="{{ labels.registry_contact_name }} (optional)"></label></div>{% endfor %}</div><div class="form-hint">{{ labels.registration_contacts_hint }} Registry policy determines which roles are required. Each domain receives an automatically generated authorization code.</div>
 {% if registrar_nameservers %}
 <div class="card card-body mt-4">
   <fieldset class="registration-nameservers">

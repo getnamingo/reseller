@@ -13,7 +13,7 @@
     {% for domain in job.result.domains %}<tr><td>{{ domain.name }}</td><td>{% if domain.avail is same as(true) or domain.avail is same as(1) or domain.avail is same as('1') or domain.avail is same as('true') %}<span class="badge bg-green-lt">Available</span>{% else %}<span class="badge bg-secondary-lt">Unavailable</span>{% endif %}</td><td>{{ domain.reason }}</td></tr>{% endfor %}
     </tbody></table></div>
     {% else %}<p class="text-secondary">{{ job.result.error ?? job.result.msg ?? job.result.message ?? 'No availability details were returned.' }}</p>{% endif %}
-    <details class="mt-3"><summary>Registry response details</summary><pre>{{ result }}</pre></details>
+    <details class="mt-3"><summary>{{ labels.check_response }}</summary><pre>{{ result }}</pre></details>
   {% endif %}
   <a href="/checks" class="mt-3">Back to availability</a>
 </div>
