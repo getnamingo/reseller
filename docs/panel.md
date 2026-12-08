@@ -159,11 +159,11 @@ creation and password recovery in both platform modes. Emailed links use
 Registration begins with an email link valid for 24 hours. The recipient uses that
 link to choose a username and password and accept the terms and privacy policy.
 Completing registration creates an active role-1 account and an empty wallet in
-`PANEL_REGISTRATION_CURRENCY` (EUR by default). Registrar administration uses role 0.
+`PANEL_REGISTRATION_CURRENCY` (EUR by default). Administration uses role 0.
 
 In registrar mode, new accounts receive grants for enabled TLDs marked **Allow
 public signup** whose enabled registry is also marked **Allow public signup**.
-Set each flag on **Registrar administration → Registries → Edit registry** and the
+Set each flag on **Administration → Registries → Edit registry** and the
 registry’s **TLDs** page. Existing entries start with signup disabled. Reseller
 mode uses manual grants by default. Set `PANEL_RESELLER_AUTO_ASSIGN=true` to apply the same signup
 grants in reseller mode. Changes to these flags apply to future signups.
@@ -541,7 +541,7 @@ Run `php8.5 tests/contacts.php` with the same disposable-database `TEST_MYSQL_*`
 
 Both menus now open a paginated domain table: `/domains` contains the signed-in account's domains, while `/admin/domains` allows administrators to manage every reseller's domains. Administrators using the reseller menu still see only their own account. Ownership, registry/TLD grants and wholesale billing remain enforced by the existing API ledger, including when an administrator acts for a reseller.
 
-The domain tables show registered/expiry dates from the latest cached successful domain-info result and local state alongside all registry statuses. Unsynced values show a dash; listing does not submit live EPP queries. The Registry column and Operation results panel are shown only in administration; reseller domain pages link to Jobs for operation outcomes.
+The domain tables show registered/expiry dates from the latest cached successful domain-info result and local state alongside all registry statuses. Unsynced values show a dash; listing does not submit live EPP queries. The Registry column and Operation results panel are shown only in administration; domain pages link to Jobs in reseller mode and Activity in registrar mode.
 
 **Create domain** opens a header modal. Enter one name or up to 50 ASCII/punycode names separated by spaces, commas or lines. Each name is routed by its longest permitted TLD using the same rules as availability checks; unsupported or ambiguous routes produce individual errors. The selected years, registry contact IDs, five nameservers and up to two DS records apply to every bulk member. Contact roles are optional in the form; the target registry's policy and native serializer decide which are required. Registration generates a separate authorization code for each domain. Supplying DS records selects `domain.create_dnssec`, which uses normal registration pricing.
 

@@ -106,7 +106,12 @@
                   </div>
                 </li>
                 <li class="nav-item{% if menu_page == 'dns' %} active{% endif %}">
-                  <a class="nav-link" href="/dns">DNS</a>
+                  <a class="nav-link" href="/dns">
+                    <span class="nav-link-icon d-md-none d-lg-inline-block">
+                      <svg class="icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="3" width="6" height="5" rx="1" /><rect x="3" y="16" width="6" height="5" rx="1" /><rect x="15" y="16" width="6" height="5" rx="1" /><path d="M12 8v4M6 16v-4h12v4" /></svg>
+                    </span>
+                    <span class="nav-link-title">DNS</span>
+                  </a>
                 </li>
                 <li class="nav-item dropdown{% if menu_page in ['wallet', 'invoices', 'prices', 'deposits'] %} active{% endif %}">
                   <a class="nav-link dropdown-toggle" href="#" data-bs-toggle="dropdown" data-bs-auto-close="outside" role="button" aria-expanded="false">
@@ -119,7 +124,7 @@
                   </a>
                   <div class="dropdown-menu">
                     <a class="dropdown-item" href="/wallet">
-                      Wallet
+                      {{ labels.wallet }}
                     </a>
                     <a class="dropdown-item" href="/invoices">Invoices</a>
                     <a class="dropdown-item" href="/prices">
@@ -148,7 +153,7 @@
                   </a>
                   <div class="dropdown-menu">
                     <a class="dropdown-item" href="/jobs">
-                      Jobs
+                      {{ labels.jobs }}
                     </a>
                     {% if user.role == 0 %}
                     <div class="dropdown-divider"></div>
@@ -160,7 +165,7 @@
                       Registries
                     </a>
                     <a class="dropdown-item" href="/admin/jobs">
-                      Jobs
+                      {{ labels.jobs }}
                     </a>
                     <a class="dropdown-item" href="/admin/ownership">
                       Ownership
@@ -169,7 +174,12 @@
                   </div>
                 </li>
                 <li class="nav-item{% if menu_page == 'support' %} active{% endif %}">
-                  <a class="nav-link" href="{{ user.role == 0 ? '/admin/support' : '/support' }}">Support</a>
+                  <a class="nav-link" href="{{ user.role == 0 ? '/admin/support' : '/support' }}">
+                    <span class="nav-link-icon d-md-none d-lg-inline-block">
+                      <svg class="icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="3" /><path d="M5.64 5.64l4.24 4.24m4.24 4.24l4.24 4.24m0-12.72l-4.24 4.24m-4.24 4.24l-4.24 4.24" /></svg>
+                    </span>
+                    <span class="nav-link-title">Support</span>
+                  </a>
                 </li>
               </ul>
             </div>

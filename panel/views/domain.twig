@@ -20,8 +20,8 @@
 <div class="datagrid mb-3">{% for role in ['admin','tech','billing'] %}<div class="datagrid-item"><div class="datagrid-title">{{ role|capitalize }}</div><div class="datagrid-content">{{ contact_ids[role]|default('—') }}</div></div>{% endfor %}</div>
 <form method="post" action="{{ url }}">{{ form.hidden(csrf, key, 'contact') }}
 <label class="form-label">Contact role<select class="form-select" name="contacttype"><option value="registrant">Registrant (owner)</option><option value="admin">Administrative</option><option value="tech">Technical</option><option value="billing">Billing</option></select></label>
-<label class="form-label">Current contact ID<input class="form-control" name="old_contactid" placeholder="Required when replacing a non-registrant contact"></label>
-<label class="form-label">New contact ID<input class="form-control" name="new_contactid"></label><div class="form-hint">For registrant changes, enter the new registrant ID. Other roles use the current and new IDs; leave one blank to add or remove a role when supported by the registry.</div>
+<label class="form-label">{{ labels.current_contact }}<input class="form-control" name="old_contactid" placeholder="Required when replacing a non-registrant contact"></label>
+<label class="form-label">{{ labels.new_contact }}<input class="form-control" name="new_contactid"></label><div class="form-hint">For registrant changes, enter the new registrant ID. Other roles use the current and new IDs; leave one blank to add or remove a role when supported by the registry.</div>
 {% include 'partials/domain_native.twig' %}<button class="btn btn-primary mt-3">Update contact</button></form></div></div></div>
 <div class="col-lg-6"><div class="card h-100"><div class="card-header"><h2 class="card-title">Nameservers</h2></div><div class="card-body">
 {% if hosts|length > 5 %}<div class="alert alert-warning">This domain has more than five nameservers. Use the API to preserve the complete set when editing it.</div>{% else %}

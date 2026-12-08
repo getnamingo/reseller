@@ -2,9 +2,9 @@
 {% import 'partials/forms.twig' as forms %}
 {% block content %}
 <div class="card card-body mb-4">
-  {% if admin_job %}<p><a href="/admin/jobs">Back to all jobs</a></p><p>{{ labels.account_role }}: {{ owner.username }} <span class="uuid">{{ owner.id }}</span></p>{% endif %}
+  {% if admin_job %}<p><a href="/admin/jobs">Back to {{ labels.all_jobs|lower }}</a></p><p>{{ labels.account_role }}: {{ owner.username }} <span class="uuid">{{ owner.id }}</span></p>{% endif %}
   {% if job.automatic_transfer_check %}<div class="alert alert-info">Automatic transfer status check. This is a free, read-only background query, not a transfer request. A rejection may mean no transfer exists or the query failed; inspect the response below for the reason.</div>{% endif %}
-  <dl class="row"><dt class="col-sm-3">Job UUID</dt><dd class="col-sm-9 uuid">{{ job.job_uuid }}</dd>
+  <dl class="row"><dt class="col-sm-3">{{ labels.job_uuid }}</dt><dd class="col-sm-9 uuid">{{ job.job_uuid }}</dd>
   <dt class="col-sm-3">Registry</dt><dd class="col-sm-9">{{ job.registry_name }} <span class="uuid">{{ job.registry_uuid }}</span></dd>
   <dt class="col-sm-3">Operation</dt><dd class="col-sm-9">{{ job.command }} {{ job.transfer_op }}</dd>
   <dt class="col-sm-3">Domain</dt><dd class="col-sm-9">{{ job.domainname ?? '—' }}</dd>
@@ -18,7 +18,7 @@
   <div class="d-flex gap-2 flex-wrap"><a class="btn btn-outline-secondary" href="{{ admin_job ? '/admin/jobs/' : '/jobs/' }}{{ job.job_uuid }}">Refresh details</a>
   {% if not admin_job and job.status in ['queued', 'pending'] %}<form method="post" action="/jobs/{{ job.job_uuid }}/reconcile"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary">{{ job.status == 'queued' ? 'Schedule queued job' : 'Check registry outcome' }}</button></form>{% endif %}</div>
   {% if job.parent_job_uuid %}<a class="mt-3" href="{{ admin_job ? '/admin/jobs/' : '/jobs/' }}{{ job.parent_job_uuid }}">Original lifecycle job</a>{% endif %}
-  <details class="mt-3"{% if admin_job %} open{% endif %}><summary>Response details</summary><pre>{{ result }}</pre></details>
+  <details class="mt-3"{% if admin_job %} open{% endif %}><summary>{{ labels.job_response }}</summary><pre>{{ result }}</pre></details>
 </div>
 {% if admin_job and job.status in ['pending', 'unknown', 'processing'] %}
 <div class="card card-body"><h2 class="card-title">{{ job.status == 'processing' ? 'Mark a stranded job unknown' : 'Resolve a pending or unknown job' }}</h2>

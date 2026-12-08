@@ -16,7 +16,7 @@
         {% set pay_by_card = stripe_enabled and price != '0.0000' %}
         {% if pay_by_card %}<button class="btn btn-primary" name="action" value="stripe">Pay by card</button>{% endif %}
         {% if enough_wallet %}<button class="btn {{ pay_by_card ? 'btn-outline-primary' : 'btn-primary' }}" name="action" value="wallet">{{ price == '0.0000' ? 'Confirm order' : 'Use existing credit' }}</button>{% endif %}
-        {% if not pay_by_card and not enough_wallet %}<a class="btn btn-primary" href="/wallet">Add funds to wallet</a>{% endif %}
+        {% if not pay_by_card and not enough_wallet %}<a class="btn btn-primary" href="/wallet">{{ labels.wallet_add_funds }}</a>{% endif %}
       </form>
     {% endif %}
   {% elseif status == 'checkout' %}
@@ -36,7 +36,7 @@
       <form method="post" action="/payments/{{ payment.id }}"><input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="btn btn-outline-primary" name="action" value="refund">{{ payment.status == 'refund_pending' ? 'Retry refund request' : 'Refund to original payment method' }}</button>
       </form>
-    {% else %}<p><a href="/wallet">View wallet</a> · <a href="/support">Contact support</a></p>{% endif %}
+    {% else %}<p><a href="/wallet">View {{ labels.wallet|lower }}</a> · <a href="/support">Contact support</a></p>{% endif %}
   {% elseif status == 'unknown' %}
     <p>The registry outcome is uncertain and requires reconciliation.</p>
   {% else %}
