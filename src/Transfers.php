@@ -41,12 +41,14 @@ final class Transfers
 
     public static function plan(string $profile, string $op, string $name, array $input, ?string $authCode = null): array
     {
-        $params = array_replace(DomainParams::native($input), ['domainname' => $name, 'op' => $op]);
+        $params = array_replace(DomainParams::registryFields($input, DomainParams::TRANSFER_FIELDS), ['domainname' => $name, 'op' => $op]);
         if ($op === 'request') {
             unset($params['authInfoPw']);
             $auth = $authCode ?? self::entries($input)[$name];
             if ($auth !== '') { $params['authInfoPw'] = $auth; }
             $params['years'] = DomainParams::years($input);
+        } elseif (isset($input['auth_code'])) {
+            $params['authInfoPw'] = DomainParams::text($input, 'auth_code');
         }
         CommandCatalog::validateParams('domain.transfer', $params, $profile);
         return [['command' => 'domain.transfer', 'params' => $params, 'status' => 'prepared', 'job_uuid' => null]];

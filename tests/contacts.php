@@ -64,7 +64,8 @@ function input(array $regs): array {
 }
 function finish(string $job, array $result, string $status = 'succeeded', int $code = 1000): void { global $pdo; Ledger::completeJob($pdo, $job, $status, $result, $code); }
 try {
-    $pdo->exec(file_get_contents(dirname(__DIR__) . '/database/schema.sql'));
+    $schema = file_get_contents(dirname(__DIR__) . '/database/schema.sql');
+    $pdo->exec($schema);
     $root = Util::uuid(); $a = Util::uuid(); $b = Util::uuid(); $password = 'valid contact test password'; $hash = password_hash($password, PASSWORD_ARGON2ID);
     foreach ([$root => 'admin', $a => 'reseller-a', $b => 'reseller-b'] as $id => $name) {
         $pdo->prepare("INSERT INTO resellers (id, username, password_hash, currency, role) VALUES (?, ?, ?, 'EUR', ?)")->execute([$id, $name, $hash, (int) ($id !== $root)]);
@@ -79,7 +80,10 @@ try {
     $pdo->prepare('UPDATE resellers SET email=? WHERE id=?')->execute(['reseller-header@example.test',$a]);
     $pdo->prepare('UPDATE resellers SET email=? WHERE id=?')->execute(['admin-header@example.test',$root]);
     $actor = ['id' => $a, 'role' => 1]; $admin = ['id' => $root, 'role' => 0];
-    $panel = new PanelController($pdo, Twig::create(dirname(__DIR__) . '/panel/views', ['cache' => false, 'autoescape' => 'html']), new PanelApi(new Client()));
+    $view = Twig::create(dirname(__DIR__) . '/panel/views', ['cache' => false, 'autoescape' => 'html']);
+    $api = new PanelApi(new Client());
+    $_ENV['PLATFORM_MODE'] = 'reseller';
+    $panel = new PanelController($pdo, $view, $api);
     PanelSession::login(Auth::login($pdo, 'reseller-a', $password, '127.0.0.1'));
     $list = html('/contacts');
     check(str_contains($list,'<div class="small text-secondary">reseller-header@example.test</div>'),'Shared panel header receives the authenticated reseller email');
@@ -87,7 +91,19 @@ try {
     check(str_contains(html('/contacts'),'<div class="small text-secondary">updated-header@example.test</div>'),'Header picks up email edits without logging in again');
     check(str_contains($list, 'data-bs-target="#add-contact"') && str_contains($list, 'modal-dialog-scrollable'), 'Header add-contact modal');
     check(str_contains($list,'<select class="form-select" name="fields[country]"') && str_contains($list,'Bulgaria (BG)') && !str_contains($list,'<input id="contact-country"'),'Reseller contact create uses country names with ISO code option values');
-    check(substr_count($list, 'name="extra_key[') === 5 && substr_count($list, 'name="extra_value[') === 5, 'Exactly five two-input extra rows');
+    foreach (['reseller', 'registrar'] as $mode) {
+        $_ENV['PLATFORM_MODE'] = $mode;
+        $panel = new PanelController($pdo, $view, $api);
+        $form = html('/contacts');
+        check(str_contains($form, '>Contact Type</label>') && str_contains($form, '<select id="contact-type" class="form-select" name="fields[type]">')
+            && str_contains($form, '<option value="int" selected>Internationalized</option>')
+            && str_contains($form, '<option value="loc">Localized</option>'), "Contact Type choices use native values in $mode mode");
+        check(str_contains($form, '>Contact ID</label>') && str_contains($form, '>Authorization code</label>'), "Simple contact labels in $mode mode");
+        check(!str_contains($form, 'name="fields[address3]"') && !str_contains($form, 'name="fields[fax]"')
+            && !str_contains($form, 'name="extra_key[') && !str_contains($form, 'name="extra_value['), "Removed inputs stay out of the shared $mode mode form");
+    }
+    $_ENV['PLATFORM_MODE'] = 'reseller';
+    $panel = new PanelController($pdo, $view, $api);
     check(str_contains($list, 'name="fields[euType]"') && str_contains($list, 'name="fields[ident_pdf]"'), 'All pinned profile-required contact options exposed');
     check(preg_match('~href="/domains">\s*Domains~', $list) === 1 && !str_contains($list, '>Objects</a>'), 'Objects menu renamed Domains');
     $hidden = Util::uuid(); [$nonce, $cipher] = Crypto::encrypt('{}', 'registry-config:' . $hidden);
@@ -96,12 +112,19 @@ try {
     check($forged->getStatusCode() === 404 && !str_contains((string) $forged->getBody(), 'Hidden registry name'), 'Forged registry selection does not expose unavailable registry metadata');
     check(value('SELECT COUNT(*) FROM panel_contacts') === '0', 'Rejected unauthorized create leaves no empty local contact');
     $in = input([$r1, $r2]); $in['reseller_id'] = $b; $id = $in['contact_id'];
+    $in['fields']['type'] = 'loc';
+    $in['fields']['address3'] = 'Previously saved address line';
+    $in['fields']['fax'] = '+359.123456789';
+    $in['extra_key'][1] = 'legacy_option';
+    $in['extra_value'][1] = 'kept';
     check(request('/contacts', 'POST', $in, false)->getStatusCode() === 403, 'Create requires CSRF');
     $response = request('/contacts', 'POST', $in);
     check($response->getStatusCode() === 303, 'Contact create accepted: ' . (string) $response->getBody());
     $row = Contacts::get($pdo, $id, $actor);
     check(count($row['registries']) === 2, 'One contact with two registry mappings');
-    check(str_contains(html('/contacts/'.$id),'<option value="BG" selected>Bulgaria (BG)</option>'),'Reseller contact edit selects saved country');
+    $edit = html('/contacts/' . $id);
+    check(str_contains($edit, '<option value="BG" selected>Bulgaria (BG)</option>'), 'Reseller contact edit selects saved country');
+    check(str_contains($edit, '<option value="loc" selected>Localized</option>'), 'Contact edit selects the saved native type');
     check(value('SELECT reseller_id FROM panel_contacts WHERE id = ?', [$id]) === $a, 'Contact belongs to authenticated reseller');
     check(request('/contacts/' . $id . '?format=json')->getStatusCode() === 200 && str_contains(html('/contacts/' . $id), '/contacts.js'), 'Queued contact operations expose polling without new submissions');
     check(!str_contains(value('SELECT data_cipher FROM panel_contacts WHERE id = ?', [$id]), 'ContactSecret') && !str_contains(value('SELECT registries FROM panel_contacts WHERE id = ?', [$id]), 'private@example.test'), 'Contact PII and auth code encrypted; mapping JSON has no contact payload');
@@ -110,6 +133,7 @@ try {
         $stmt = $pdo->prepare('SELECT * FROM epp_jobs WHERE id = ?'); $stmt->execute([$link['job_uuid']]); $native = Ownership::params($stmt->fetch());
         check($native['nin'] === '123456', 'Extra nin parameter passed to native EPP request');
         check($native['country']==='BG','Country selection is sent to contact.create as a two-letter code');
+        check($native['type'] === 'loc', 'Contact create sends the short native contact type');
         finish($link['job_uuid'], ['id' => $native['id'], 'code' => 1000, 'msg' => 'Contact created']);
     }
     $row = Contacts::get($pdo, $id, $actor);
@@ -141,17 +165,30 @@ try {
     $edit = html('/admin/contacts/' . $id);
     check(str_contains($edit,'<option value="BG" selected>Bulgaria (BG)</option>') && str_contains(html('/admin/contacts'),'name="fields[country]"'),'Admin contact create and edit use the same selected country dropdown');
     check(str_contains($edit, 'value="synced@example.test"') && str_contains($edit, 'Sync contact'), 'Edit shares prefilled form plus sync card');
+    check(str_contains($edit, 'name="fields[nin]" value="654321"') && !str_contains($edit, 'name="fields[legacy_option]"'),
+        'Known legacy extras are prefilled under registry-specific fields');
     request('/admin/contacts/' . $id, 'POST', ['action' => 'sync', 'key' => Util::uuid(), 'registry_id' => $r1]);
     $mismatched = Contacts::get($pdo, $id, $admin);
     finish($mismatched['registries'][$r1]['job_uuid'], ['id' => 'ANOTHER-CONTACT', 'email' => 'wrong@example.test']);
     $row = Contacts::get($pdo, $id, $admin);
     check($row['data']['fields']['email'] === 'synced@example.test' && $row['registries'][$r1]['status'] === 'rejected', 'Mismatched contact-info identity cannot replace local contact data');
-    $update = $in; $update['key'] = Util::uuid(); $update['version'] = $row['version']; $update['fields'] = $row['data']['fields']; $update['extra_value'][0] = '654321';
-    $update['fields']['country']='DE';
+    $update = $in; $update['key'] = Util::uuid(); $update['version'] = $row['version']; $update['fields'] = $row['data']['fields'];
+    unset($update['fields']['address3'], $update['fields']['fax'], $update['extra_key'], $update['extra_value']);
+    $update['fields']['country'] = 'DE';
+    $update['fields']['nin'] = '789012';
     check(request('/admin/contacts/' . $id, 'POST', $update)->getStatusCode() === 303, 'Admin updates both registry links');
     check(Contacts::get($pdo,$id,$admin)['data']['fields']['country']==='DE','Contact update persists selected country code');
     $row = Contacts::get($pdo, $id, $admin);
-    foreach ($row['registries'] as $reg => $link) { check(value('SELECT command FROM epp_jobs WHERE id = ?', [$link['job_uuid']]) === 'contact.update', 'Update uses correct native operation'); $query=$pdo->prepare('SELECT * FROM epp_jobs WHERE id=?'); $query->execute([$link['job_uuid']]); check(Ownership::params($query->fetch())['country']==='DE','Contact update sends selected ISO code'); finish($link['job_uuid'], ['code' => 1000, 'msg' => 'Updated']); }
+    foreach ($row['registries'] as $link) {
+        check(value('SELECT command FROM epp_jobs WHERE id = ?', [$link['job_uuid']]) === 'contact.update', 'Update uses correct native operation');
+        $query = $pdo->prepare('SELECT * FROM epp_jobs WHERE id = ?');
+        $query->execute([$link['job_uuid']]);
+        $params = Ownership::params($query->fetch());
+        check($params['country'] === 'DE' && $params['nin'] === '789012', 'Contact update uses the selected ISO code and edited profile field');
+        check($params['address3'] === $in['fields']['address3'] && $params['fax'] === $in['fields']['fax']
+            && $params['legacy_option'] === 'kept', 'The simplified form preserves hidden legacy fields in the registry request');
+        finish($link['job_uuid'], ['code' => 1000, 'msg' => 'Updated']);
+    }
     $row = Contacts::get($pdo, $id, $admin);
     check(request('/admin/contacts/' . $id, 'POST', $update)->getStatusCode() === 409, 'Stale form version cannot overwrite changed contact');
     check(request('/admin/contacts/' . $id, 'POST', ['action' => 'delete', 'key' => Util::uuid()])->getStatusCode() === 303, 'Delete submitted to registry rather than prechecking associations');
@@ -251,11 +288,11 @@ try {
     check(str_contains(html('/admin/domains'), 'owned-a.com') && str_contains(html('/admin/domains'), 'owned-b.com'), 'Admin domain list spans all owners');
     PanelSession::login(Auth::login($pdo, 'reseller-a', $password, '127.0.0.1'));
     check(str_contains(html('/domains'), 'owned-a.com') && !str_contains(html('/domains'), 'owned-b.com') && !str_contains(html('/domains'), 'LEGACY-B'), 'Reseller domain list is domain-only and owner-scoped');
-    // Apply the new migration to a v5 database and repeat safely.
+    // Reapply the current schema to a database without the contact table and repeat safely.
     $pdo->exec('DROP TABLE panel_contacts'); $pdo->exec("DELETE FROM schema_migrations WHERE version = '006_contacts'");
-    $pdo->exec(file_get_contents(dirname(__DIR__) . '/database/006_contacts.sql'));
-    $pdo->exec(file_get_contents(dirname(__DIR__) . '/database/006_contacts.sql'));
-    check(value("SELECT COUNT(*) FROM schema_migrations WHERE version='006_contacts'") === '1', 'Idempotent v5-to-v6 migration');
+    $pdo->exec($schema);
+    $pdo->exec($schema);
+    check(value("SELECT COUNT(*) FROM schema_migrations WHERE version='006_contacts'") === '1', 'Contact table setup is idempotent');
     check(str_contains(html('/contacts'), 'lt-generated'), 'Existing contacts remain discoverable after migration with canonical ownership IDs');
     echo "PASS: {$checks} contact-management assertions\n";
 } finally {

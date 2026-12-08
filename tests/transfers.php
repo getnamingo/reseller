@@ -61,7 +61,11 @@ try {
     check(request('/admin/transfers')->getStatusCode()===403,'Reseller cannot open admin transfers');
     $html=(string)request('/transfers')->getBody();
     check(str_contains($html,'data-bs-target="#request-transfer"') && str_contains($html,'name="domains"'),'Matching bulk request modal');
-    $input=['key'=>Util::uuid(),'action'=>'request','domains'=>"incoming.com,Secret,with,commas\r\nother.com,AnotherSecret\nmissing.com\nblocked.net,Secret",'reseller_id'=>$b];
+    check(str_contains($html, '>Registry-specific fields</summary>') && str_contains($html, 'name="registry_fields[trType]"')
+        && str_contains($html, 'name="registry_fields[newAuthInfo]"') && !str_contains($html, 'name="native"'),
+        'Transfer request uses dedicated fields instead of the JSON textarea');
+    $input=['key'=>Util::uuid(),'action'=>'request','domains'=>"incoming.com,Secret,with,commas\r\nother.com,AnotherSecret\nmissing.com\nblocked.net,Secret",'reseller_id'=>$b,
+        'registry_fields'=>['tld'=>'com']];
     check(request('/transfers','POST',$input,false)->getStatusCode()===403,'CSRF required');
     check(request('/transfers','POST',$input)->getStatusCode()===303,'Bulk transfer saved');
     $ops=Domains::operations($pdo,$actor,$input['key']);
@@ -70,12 +74,14 @@ try {
     $incoming=array_values(array_filter($ops,fn($o)=>$o['domainname']==='incoming.com'))[0];
     $job=$incoming['data']['steps'][0]['job_uuid'];
     check($incoming['data']['steps'][0]['params']['authInfoPw']==='Secret,with,commas','Authorization code preserves extra commas');
+    check($incoming['data']['steps'][0]['params']['tld'] === 'com', 'Bulk transfer saves the named registry field');
     check(request('/transfers','POST',$input)->getStatusCode()===303 && value('SELECT COUNT(*) FROM domain_transfers')==='2','Same key reuses original requests');
     Ledger::completeJob($pdo,$job,'pending',['code'=>1001,'name'=>'incoming.com','trStatus'=>'pending'],1001);
     $row=Transfers::get($pdo,$actor,$job);
     check(Transfers::actions($row)===['query','cancel'],'Incoming request permits refresh and cancellation');
     check(request('/transfers','POST',['key'=>Util::uuid(),'action'=>'approve','transfer_id'=>$job])->getStatusCode()===409,'Gaining account cannot approve incoming transfer');
-    $cancel=['key'=>Util::uuid(),'action'=>'cancel','transfer_id'=>$job];
+    check(!str_contains((string)request('/transfers')->getBody(), 'name="native"'), 'Pending transfer actions also use dedicated fields');
+    $cancel=['key'=>Util::uuid(),'action'=>'cancel','transfer_id'=>$job,'registry_fields'=>['tld'=>'com']];
     $res=request('/transfers','POST',$cancel);
     check($res->getStatusCode()===303,'Cancellation accepted');
     $cancelOp=Domains::operations($pdo,$actor,substr($res->getHeaderLine('Location'),strlen('/transfers?batch=')))[0];

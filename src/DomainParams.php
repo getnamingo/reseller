@@ -22,6 +22,9 @@ namespace Namingo\ResellerApi;
 /** Adapters for the pinned Tembo serializers, not a second EPP implementation. */
 final class DomainParams
 {
+    public const REGISTRATION_FIELDS = ['reg_pers', 'reg_date', 'domain_card_id', 'domain_card_cvc', 'tld', 'nsid'];
+    public const TRANSFER_FIELDS = ['trType', 'registrant', 'admin', 'tech', 'newRegistrant', 'newAuthInfo', 'trans_pers', 'trans_date', 'tld'];
+
     public static function hostAttributes(string $profile): bool
     {
         return in_array($profile, ['EE', 'EU', 'FI', 'GE', 'HR', 'IT', 'LT', 'LV'], true);
@@ -36,6 +39,25 @@ final class DomainParams
         catch (\JsonException) { throw new ApiException(422, 'invalid_params', 'Additional parameters must be valid JSON.'); }
         if (!$object instanceof \stdClass) { throw new ApiException(422, 'invalid_params', 'Additional parameters must be a JSON object.'); }
         return json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
+    }
+
+    public static function registryFields(array $input, array $allowed): array
+    {
+        if (!array_key_exists('registry_fields', $input)) {
+            return self::native($input);
+        }
+        $fields = $input['registry_fields'];
+        if (!is_array($fields)) {
+            throw new ApiException(422, 'invalid_params', 'Enter registry-specific fields as text.');
+        }
+        $params = [];
+        foreach ($allowed as $field) {
+            $value = self::text($fields, $field);
+            if ($value !== '') {
+                $params[$field] = $value;
+            }
+        }
+        return $params;
     }
 
     public static function nameservers(array $input): array
@@ -135,7 +157,7 @@ final class DomainParams
     /** A plan is frozen and encrypted before its first job is submitted. */
     public static function plan(string $profile, string $action, string $name, array $input, array $registrarNameservers = []): array
     {
-        $native = self::native($input);
+        $native = $action === 'create' ? self::registryFields($input, self::REGISTRATION_FIELDS) : self::native($input);
         $steps = []; $params = $native; $command = '';
         if ($action === 'create' || $action === 'nameservers') {
             if ($registrarNameservers === []) {
@@ -148,7 +170,7 @@ final class DomainParams
                 // FRED host.create creates an NSSET, rather than an individual host.
                 if ($action === 'nameservers') { throw new ApiException(422, 'unsupported_profile_command', 'The pinned FRED domainUpdateNS serializer does not change NSSET associations. Manage the NSSET through the native API.'); }
                 if (empty($params['nsid'])) {
-                    if (count($hosts) !== 2) { throw new ApiException(422, 'invalid_nsset', 'FRED NSSET creation requires exactly two nameservers, or an existing owned nsid in additional parameters.'); }
+                    if (count($hosts) !== 2) { throw new ApiException(422, 'invalid_nsset', 'FRED NSSET creation requires exactly two nameservers, or an existing owned nsid in the registry-specific fields.'); }
                     foreach ($hosts as $host) {
                         if (isset($host['ipv4'], $host['ipv6'])) { throw new ApiException(422, 'unsupported_host_addresses', 'This NSSET serializer accepts one glue address per host.'); }
                     }

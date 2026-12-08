@@ -24,6 +24,13 @@ use PDO;
 /** A local address book; registry operations still use the normal durable EPP ledger. */
 final class Contacts
 {
+    private const HIDDEN_FORM_FIELDS = ['address3', 'fax'];
+
+    public static function formFields(): array
+    {
+        return array_values(array_diff(ProfileParams::contactFields(), self::HIDDEN_FORM_FIELDS));
+    }
+
     public static function defaults(): array
     {
         return ['fields' => ['id' => 'C' . bin2hex(random_bytes(7)), 'type' => 'int', 'authInfoPw' => substr(Util::token(), 0, 12) . 'aA1!'], 'extra' => []];
@@ -175,14 +182,15 @@ SQL;
         return ['rows' => array_map(fn ($row) => self::row($pdo, $row['id'], $actor), $rows), 'next' => $next];
     }
 
-    public static function parse(array $input): array
+    public static function parse(array $input, array $previous = []): array
     {
         foreach (['fields', 'extra_key', 'extra_value'] as $name) {
             if (isset($input[$name]) && !is_array($input[$name])) { throw new ApiException(422, 'invalid_contact', 'Invalid contact form fields.'); }
         }
         $fields = [];
         foreach (ProfileParams::contactFields() as $field) {
-            $value = $input['fields'][$field] ?? '';
+            $fallback = in_array($field, self::HIDDEN_FORM_FIELDS, true) ? ($previous['fields'][$field] ?? '') : '';
+            $value = $input['fields'][$field] ?? $fallback;
             if (!is_string($value)) { throw new ApiException(422, 'invalid_contact', 'Contact fields must be text.'); }
             $fields[$field] = $value;
         }
@@ -196,6 +204,11 @@ SQL;
             }
             if (($fields[$key] ?? '') !== '' && $fields[$key] !== $value) { throw new ApiException(422, 'duplicate_contact_parameter', 'Parameter ' . $key . ' has two different values. Use one field.'); }
             $extra[$key] = $value;
+        }
+        if (!isset($input['extra_key']) && !isset($input['extra_value'])) {
+            // The shared form submits known parameters directly. Keep older values with no submitted field.
+            $submitted = array_intersect_key($fields, $input['fields'] ?? []);
+            $extra = array_diff_key($previous['extra'] ?? [], $submitted);
         }
         return ['fields' => $fields, 'extra' => $extra];
     }
@@ -235,7 +248,7 @@ SQL;
                 }
             }
             if ($action === 'save') {
-                $data = self::parse($input);
+                $data = self::parse($input, $row['data']);
                 $row['data'] = $data + ['requests' => $row['data']['requests'] ?? []];
                 $targets = $input['registries'] ?? [];
                 if (!is_array($targets) || $targets === [] || count($targets) > 50) { throw new ApiException(422, 'invalid_registry', 'Choose 1–50 registries.'); }

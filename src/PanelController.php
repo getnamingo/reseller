@@ -910,6 +910,7 @@ final class PanelController
         }
         return $this->render($response, 'transfers.twig', $listing + ['title' => $admin ? 'Manage transfers' : 'Your transfers',
             'section' => $admin ? 'transfers' : null, 'path' => $path, 'key' => Util::uuid(), 'operations' => $ops,
+            'registry_fields' => DomainParams::TRANSFER_FIELDS,
             'retail_checkout' => $retail, 'order_key' => $retail ? Util::uuid() : null,
             'pending' => $pending, 'version' => $version, 'batch' => $batch, 'page' => $page, 'paginate' => true,
             'resellers' => $admin ? PanelData::rows($this->pdo, 'SELECT id, username FROM resellers ORDER BY username') : []]);
@@ -992,6 +993,7 @@ final class PanelController
             'resellers' => $admin ? PanelData::rows($this->pdo, 'SELECT id, username FROM resellers ORDER BY username') : [],
             'retail_checkout' => $retail, 'purchase_invoicing' => $retail && Invoices::enabled(),
             'registrar_nameservers' => $domain === null ? DomainParams::registrarNameservers() : [],
+            'registry_fields' => DomainParams::REGISTRATION_FIELDS,
             'registration_form_open' => $cartListing !== null || ($retail && array_key_exists('register', $request->getQueryParams())),
             'registration_name' => $cartListing !== null ? $cartName
                 : ($retail && is_string($request->getQueryParams()['register'] ?? null) ? $request->getQueryParams()['register'] : ''),
@@ -1033,7 +1035,7 @@ final class PanelController
         $registries = $admin ? PanelData::rows($this->pdo, 'SELECT id, name, profile FROM registries ORDER BY name')
             : PanelData::rows($this->pdo, 'SELECT r.id, r.name, r.profile FROM registries r JOIN reseller_registries a ON a.registry_id = r.id WHERE a.reseller_id = ? AND a.enabled = 1 AND r.enabled = 1 ORDER BY r.name', [$actor['id']]);
         $data = ['title' => $admin ? 'Manage contacts' : 'Your contacts', 'section' => $admin ? 'contacts' : null, 'path' => $path,
-            'registry_options' => $registries, 'contact_fields' => ProfileParams::contactFields(), 'key' => Util::uuid(),
+            'registry_options' => $registries, 'contact_fields' => Contacts::formFields(), 'key' => Util::uuid(),
             'resellers' => $admin ? PanelData::rows($this->pdo, 'SELECT id, username FROM resellers ORDER BY username') : []];
         if ($id !== null) {
             $contact = Contacts::get($this->pdo, $id, $actor);
