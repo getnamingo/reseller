@@ -1,0 +1,39 @@
+{% extends 'layouts/storefront.twig' %}
+{% block content %}
+<div class="page-header mb-4">
+  <div class="row g-3 align-items-center"><div class="col"><h1 class="page-title">Your cart</h1></div><div class="col-auto"><a class="btn" href="/search">Search domains</a></div></div>
+</div>
+{% if items %}
+<div class="card mb-3">
+  <div class="list-group list-group-flush">
+  {% for name, item in items %}
+    <div class="list-group-item px-3 py-3"><div class="row align-items-center g-2">
+      <div class="col-12 col-sm storefront-domain"><h2 class="h3 mb-1">{{ name }}</h2>
+        <span class="text-secondary">{{ item.years }} {{ item.years == 1 ? 'year' : 'years' }}{% if item.price %} · {{ item.price.display }}{% endif %}</span>
+        {% if not item.price %}<div class="text-secondary small">This registration term is no longer offered.</div>
+        {% elseif user and not item.can_checkout %}<div class="text-secondary small">This extension is unavailable for your account.</div>{% endif %}
+      </div>
+      {% if item.can_checkout %}<div class="col-auto"><a class="btn btn-primary" href="/domains?cart={{ name|url_encode }}#create-domain">Continue to registration</a></div>{% endif %}
+      <div class="col-auto">
+        <form method="post" action="/cart" class="mb-0">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="domain" value="{{ name }}">
+          <button class="btn btn-outline-secondary" name="action" value="remove" aria-label="Remove {{ name }}">Remove</button>
+        </form>
+      </div>
+    </div></div>
+  {% endfor %}
+  </div>
+</div>
+{% if user %}
+<p class="text-secondary">Complete one domain registration at a time. The order review confirms price, tax, and availability.</p>
+{% else %}
+<div class="card card-body">
+  <h2 class="card-title">Sign in to continue</h2>
+  <p>Use this browser to return to your cart after signing in{% if account_email_enabled %} or verifying your new account{% endif %}.</p>
+  <div class="btn-list"><a class="btn btn-primary" href="/login">Sign in</a>{% if account_email_enabled %}<a class="btn btn-outline-primary" href="/register">Create an account</a>{% endif %}</div>
+</div>
+{% endif %}
+{% else %}
+<div class="card card-body"><p class="mb-0">Your cart is empty. <a href="/search">Find a domain</a> to get started.</p></div>
+{% endif %}
+{% endblock %}

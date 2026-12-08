@@ -20,3 +20,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .registration-nameservers:has(input[value="registrar"]:checked) .registration-nameservers-custom,
 .registration-nameservers:has(input[value="custom"]:checked) .registration-nameservers-default { display: none; }
+
+.storefront-search { max-width: 48rem; }
+.storefront-domain { min-width: 0; overflow-wrap: anywhere; }
+.storefront-result .form-select { width: auto; max-width: 100%; }

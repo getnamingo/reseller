@@ -28,6 +28,7 @@ use Namingo\ResellerApi\Db;
 use Namingo\ResellerApi\DomainParams;
 use Namingo\ResellerApi\Domains;
 use Namingo\ResellerApi\EppWorker;
+use Namingo\ResellerApi\PublicDomainChecks;
 use Namingo\ResellerApi\Ledger;
 use Namingo\ResellerApi\Lifecycle;
 use Namingo\ResellerApi\Queue;
@@ -168,6 +169,8 @@ $server->on('WorkerStart', static function (Server $server, int $workerId) use (
             catch (Throwable $e) { Db::reset(); error_log(Util::json(['event' => 'panel_domain_progress_failed', 'type' => get_class($e)])); }
         });
         \Swoole\Timer::tick(120_000, static function () use ($rateTable): void {
+            try { Db::pdo()->exec('DELETE FROM public_domain_checks WHERE expires_at <= UTC_TIMESTAMP(6)'); }
+            catch (Throwable $e) { Db::reset(); error_log(Util::json(['event' => 'public_check_cleanup_failed', 'type' => get_class($e)])); }
             $expiredBefore = intdiv(time(), 60) - 2;
             foreach ($rateTable as $key => $row) {
                 if ((int) $row['window'] < $expiredBefore) {
@@ -185,6 +188,7 @@ $server->on('Task', static function (Server $server, int $taskId, int $sourceWor
         'job' => EppWorker::process($data['id']),
         'reconcile' => EppWorker::reconcile($data['id']),
         'deleted' => EppWorker::checkDeleted($data['registry_id'], $data['object_name'], $data['reseller_id']),
+        'public-domain-check' => PublicDomainChecks::run(Db::pdo(), $data['registry_id'], $data['dispatch_id']),
         default => ['ok' => false, 'error' => 'invalid_task'],
     };
 });

@@ -249,15 +249,20 @@ final class PanelAccounts
 
     private function limit(string $scope, string $value, ?int $limit = null): void
     {
+        self::limitRequest($this->pdo, $scope, $value, $limit ?? max(1, Config::int('PANEL_AUTH_LIMIT_PER_HOUR', 8)));
+    }
+
+    public static function limitRequest(PDO $pdo, string $scope, string $value, int $limit): void
+    {
         $bucket = Crypto::hmac('panel-auth:' . $scope . ':' . $value);
-        $this->pdo->prepare('INSERT INTO panel_auth_limits (bucket_hash) VALUES (?)
+        $pdo->prepare('INSERT INTO panel_auth_limits (bucket_hash) VALUES (?)
             ON DUPLICATE KEY UPDATE
                 attempts = IF(window_started <= UTC_TIMESTAMP(6) - INTERVAL 1 HOUR, 1, LEAST(attempts + 1, 1000000)),
                 window_started = IF(window_started <= UTC_TIMESTAMP(6) - INTERVAL 1 HOUR, UTC_TIMESTAMP(6), window_started)')
             ->execute([$bucket]);
-        $stmt = $this->pdo->prepare('SELECT attempts FROM panel_auth_limits WHERE bucket_hash = ?');
+        $stmt = $pdo->prepare('SELECT attempts FROM panel_auth_limits WHERE bucket_hash = ?');
         $stmt->execute([$bucket]);
-        if ((int) $stmt->fetchColumn() > ($limit ?? max(1, Config::int('PANEL_AUTH_LIMIT_PER_HOUR', 8)))) {
+        if ((int) $stmt->fetchColumn() > $limit) {
             throw new ApiException(429, 'rate_limited', 'Too many requests. Try again later.');
         }
     }

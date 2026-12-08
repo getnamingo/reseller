@@ -540,3 +540,18 @@ CREATE TABLE IF NOT EXISTS domain_renewal_cycles (
 ) ENGINE=InnoDB;
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('017_domain_renewals');
+
+CREATE TABLE IF NOT EXISTS public_domain_checks (
+    registry_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    domainname VARCHAR(253) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    result ENUM('available', 'unavailable', 'unknown') NULL,
+    expires_at DATETIME(6) NOT NULL,
+    dispatch_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    dispatched_until DATETIME(6) NULL,
+    PRIMARY KEY (registry_id, domainname),
+    INDEX idx_public_check_expiry (expires_at),
+    INDEX idx_public_check_dispatch (dispatch_id),
+    CONSTRAINT fk_public_check_registry FOREIGN KEY (registry_id) REFERENCES registries(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('018_public_storefront');

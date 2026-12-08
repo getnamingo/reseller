@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en" data-bs-theme-primary="blue">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{{ title }} | Namingo</title>
+  <link href="/assets/css/tabler.min.css" rel="stylesheet">
+  <link href="/panel.css" rel="stylesheet">
+  <script src="/storefront.js" defer></script>
+</head>
+<body>
+<div class="page">
+  <header class="navbar navbar-light border-bottom">
+    <div class="container-xl flex-wrap gap-2">
+      <a href="/search" class="navbar-brand m-0">Namingo</a>
+      <nav aria-label="Storefront" class="d-flex flex-wrap align-items-center gap-3">
+        <a href="/search" class="{{ path == '/search' ? 'fw-bold' : 'link-secondary' }}"{% if path == '/search' %} aria-current="page"{% endif %}>Search</a>
+        <a href="/pricing" class="{{ path == '/pricing' ? 'fw-bold' : 'link-secondary' }}"{% if path == '/pricing' %} aria-current="page"{% endif %}>Pricing</a>
+        <a href="/cart" class="{{ path == '/cart' ? 'fw-bold' : 'link-secondary' }}"{% if path == '/cart' %} aria-current="page"{% endif %}>Cart{% if cart_count %} ({{ cart_count }}){% endif %}</a>
+        <a class="btn btn-sm" href="{{ user ? '/' : '/login' }}">{{ user ? 'My account' : 'Sign in' }}</a>
+      </nav>
+    </div>
+  </header>
+  <main class="page-wrapper">
+    <div class="page-body"><div class="container-xl">
+      {% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endif %}
+      {% if flash %}<p class="alert alert-info" role="status">{{ flash }}</p>{% endif %}
+      {% block content %}{% endblock %}
+    </div></div>
+  </main>
+  <footer class="footer footer-transparent">
+    <div class="container-xl d-flex justify-content-center gap-3 text-secondary">
+      <a href="/terms">Terms of service</a><a href="/privacy">Privacy policy</a>
+    </div>
+  </footer>
+</div>
+</body>
+</html>
