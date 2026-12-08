@@ -1,0 +1,14 @@
+<details class="mt-4">
+  <summary class="fw-semibold mb-3">{{ labels.contact_advanced_settings }}</summary>
+  <div class="row g-3">
+    {% for field in registry_fields %}
+    <div class="col-md-6">
+      <label class="form-label">{{ field }}
+        <input class="form-control" type="{{ field in ['newAuthInfo', 'domain_card_cvc'] ? 'password' : 'text' }}"
+               name="registry_fields[{{ field }}]" autocomplete="off" spellcheck="false">
+      </label>
+    </div>
+    {% endfor %}
+  </div>
+  {% if nameserver_hint|default(false) %}<div class="form-hint">Choose custom nameservers to use an existing nameserver set (nsid).</div>{% endif %}
+</details>

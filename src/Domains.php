@@ -82,7 +82,8 @@ final class Domains
         if ($domain === null && $action !== 'create' && $action !== 'transfer-request') { throw new ApiException(422, 'invalid_action', 'Open the domain before changing it.'); }
         if ($domain !== null && $action === 'create') { throw new ApiException(422, 'invalid_action', 'Use the create-domain form.'); }
         $hashInput = $input; unset($hashInput['csrf'], $hashInput['key']);
-        $hash = hash('sha256', Util::json([$hashInput, $domain['registry_id'] ?? null, $domain['object_name'] ?? null, $owner]));
+        $fingerprint = Util::json([$hashInput, $domain['registry_id'] ?? null, $domain['object_name'] ?? null, $owner]);
+        $hash = isset($input['registry_fields']) ? bin2hex(Crypto::hmac($fingerprint)) : hash('sha256', $fingerprint);
         return self::withAccountLock($pdo, $owner, function () use ($pdo, $actor, $input, $ip, $domain, $owner, $key, $hash, $action) {
             $existing = PanelData::rows($pdo, 'SELECT * FROM panel_domain_operations WHERE batch_id = ?', [$key]);
             if ($existing !== []) {
@@ -166,8 +167,8 @@ final class Domains
         $name = Ownership::name($domain['object_name'] ?? DomainParams::text($input, 'domains'), 'domain');
         $owner = $actor['id'];
         unset($input['csrf']);
-        // Preserve existing registration keys and protect transfer codes in new request fingerprints.
-        $hash = $action === 'create'
+        // Keep older registration fingerprints replayable and protect registry secrets in new forms.
+        $hash = $action === 'create' && !isset($input['registry_fields'])
             ? hash('sha256', Util::canonicalJson($input))
             : bin2hex(Crypto::hmac(Util::canonicalJson([$input, $domain['registry_id'] ?? null, $name])));
         return self::withAccountLock($pdo, $owner, static function () use ($pdo, $actor, $input, $id, $name, $owner, $hash, $action, $domain, $expectedRegistry): string {

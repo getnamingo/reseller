@@ -226,14 +226,16 @@ try {
         && str_contains($registration, 'name="nameserver_mode" value="custom"')
         && str_contains($registration, '<li>ns1.example.net</li>') && str_contains($registration, '<li>ns2.example.net</li>'),
         'Registrar registration shows the normalized defaults and offers a custom option');
+    check(str_contains($registration, 'name="registry_fields[reg_pers]"') && str_contains($registration, 'name="registry_fields[nsid]"')
+        && !str_contains($registration, 'name="native"'), 'Registration shows dedicated registry fields');
 
     $dnsOrder = ['key' => Util::uuid(), 'action' => 'create', 'domains' => 'default-dns.com',
-        'nameserver_mode' => 'registrar', 'ns1' => 'ignored.example.net', 'ipv4_1' => 'invalid'];
+        'nameserver_mode' => 'registrar', 'ns1' => 'ignored.example.net', 'ipv4_1' => 'invalid', 'registry_fields' => ['tld' => 'com']];
     check(request('/domains', $dnsOrder)->getHeaderLine('Location') === '/orders/' . $dnsOrder['key'], 'Configured defaults can be submitted for review');
     $steps = Domains::order($pdo, $customer, $dnsOrder['key'])['data']['steps'];
     $params = end($steps)['params'];
     check($params['nss'] === ['ns1.example.net', 'ns2.example.net']
-        && $steps[1]['params']['ipaddress'] === '', 'The saved plan uses only server-configured nameservers and ignores custom glue');
+        && $steps[1]['params']['ipaddress'] === '' && $params['tld'] === 'com', 'The saved plan uses configured nameservers and the named registry field');
 
     $customDns = ['key' => Util::uuid(), 'action' => 'create', 'domains' => 'custom-dns.com',
         'nameserver_mode' => 'custom', 'ns1' => 'custom.example.net', 'ipv4_1' => '192.0.2.10'];
@@ -350,8 +352,11 @@ try {
     check(count($mock->checkouts) === $before, 'A stale expiry cannot fund another renewal after success, even when the refresh fails');
 
     $transfer = Util::uuid();
-    $transferForm = ['key' => $transfer, 'action' => 'checkout', 'domains' => 'moving.com', 'auth_code' => 'Transfer,Secret'];
-    check(str_contains((string) request('/transfers')->getBody(), 'Review transfer'), 'Registrar transfers offer a direct checkout form');
+    $transferForm = ['key' => $transfer, 'action' => 'checkout', 'domains' => 'moving.com', 'auth_code' => 'Transfer,Secret',
+        'registry_fields' => ['newAuthInfo' => 'Typed-New-Secret', 'tld' => 'com']];
+    $transferFormHtml = (string) request('/transfers')->getBody();
+    check(str_contains($transferFormHtml, 'Review transfer') && substr_count($transferFormHtml, 'name="registry_fields[newAuthInfo]"') >= 2
+        && !str_contains($transferFormHtml, 'name="native"'), 'Registrar checkout and bulk transfer use registry-specific fields');
     check(request('/transfers', array_replace($transferForm, ['auth_code' => '']))->getStatusCode() === 422, 'Required transfer authorization is validated before payment');
     check(request('/transfers', array_replace($transferForm, ['domains' => 'direct.com']))->getStatusCode() === 409, 'An already managed domain cannot be quoted for transfer');
     check(request('/transfers', $transferForm)->getHeaderLine('Location') === '/orders/' . $transfer
@@ -360,7 +365,8 @@ try {
         'Reused transfer keys cannot replace the reviewed authorization code');
     $transferPage = (string) request('/orders/' . $transfer)->getBody();
     check(str_contains($transferPage, 'Domain transfer') && str_contains($transferPage, '7.0000 EUR')
-        && !str_contains($transferPage, 'Transfer,Secret'), 'Transfer review shows the configured price and omits the authorization code');
+        && !str_contains($transferPage, 'Transfer,Secret') && !str_contains($transferPage, 'Typed-New-Secret'),
+        'Transfer review shows the configured price and omits authorization codes');
     $transferPay = checkoutOrder($transfer);
     $checkout = end($mock->checkouts)[0]['line_items'][0]['price_data'];
     check($checkout['product_data']['name'] === 'Domain transfer' && $checkout['unit_amount'] === 700, 'Stripe checkout identifies the transfer');
@@ -370,7 +376,8 @@ try {
     Domains::tick($pdo);
     $transferStep = Domains::order($pdo, $customer, $transfer)['data']['steps'][0];
     $transferJob = $transferStep['job_uuid'];
-    check($transferStep['params']['authInfoPw'] === 'Transfer,Secret' && balance('2.3400', '7.0000'), 'Transfer preserves the auth code and reserves the full quoted amount');
+    check($transferStep['params']['authInfoPw'] === 'Transfer,Secret' && $transferStep['params']['newAuthInfo'] === 'Typed-New-Secret'
+        && balance('2.3400', '7.0000'), 'Transfer preserves the auth code and registry fields and reserves the full quoted amount');
     $observation = ['code' => 1000, 'name' => 'moving.com', 'reID' => 'REGISTRAR', 'reDate' => gmdate('Y-m-d\TH:i:s\Z')];
     Ledger::completeJob($pdo, $transferJob, 'pending', ['code' => 1001, 'trStatus' => 'pending', 'name' => 'moving.com'], 1001);
     Domains::tick($pdo);
