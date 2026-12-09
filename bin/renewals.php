@@ -29,8 +29,8 @@ Config::load(dirname(__DIR__));
 
 try {
     $pdo = Db::pdo();
-    (new DomainRenewals($pdo))->run();
     RegistrationFeed::sync($pdo);
+    (new DomainRenewals($pdo))->run();
 } catch (Throwable $e) {
     fwrite(STDERR, gmdate('c') . ' Domain renewal run failed (' . get_class($e) . ").\n");
     exit(1);
