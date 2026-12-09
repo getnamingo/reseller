@@ -216,6 +216,45 @@ try {
     $pdo->prepare("DELETE FROM object_ownership WHERE registry_id = ? AND object_type = 'domain' AND object_name = 'thin.com'")
         ->execute([$thin]);
     check(readRow($pdo, 'one_registration_snapshots', 'thin.com') === null, 'Final purge cascades to the private snapshot');
+
+    // A failed registry sorts ahead of a healthy registry and exceeds the global batch limit.
+    $failed = min($thin, $thick);
+    $healthy = max($thin, $thick);
+    $cachedName = $failed === $thin ? 'deleted.com' : 'thick.com';
+    $cached = readRow($pdo, 'one_registration_snapshots', $cachedName);
+    $pdo->exec('UPDATE one_registration_snapshots SET next_sync_at = UTC_TIMESTAMP(6) + INTERVAL 1 DAY');
+    $pdo->prepare('UPDATE one_registration_snapshots SET next_sync_at = UTC_TIMESTAMP(6) - INTERVAL 1 HOUR WHERE domain_name = ?')
+        ->execute([$cachedName]);
+    $insert = $pdo->prepare("INSERT INTO object_ownership (registry_id, object_type, object_name, reseller_id, active)
+        VALUES (?, 'domain', ?, ?, 1)");
+    for ($i = 1; $i <= 51; $i++) {
+        $insert->execute([$failed, sprintf('backoff-%02d.com', $i), $owner]);
+    }
+    $insert->execute([$healthy, 'healthy.com', $owner]);
+    $attempts = [];
+    $unavailable = static function (array $registry, Closure $run) use ($failed, $connect, &$attempts): void {
+        $attempts[] = $registry['registry_id'];
+        if ($registry['registry_id'] === $failed) {
+            throw new RuntimeException('Registry login failed');
+        }
+        $connect($registry, $run);
+    };
+    RegistrationFeed::sync($pdo, $unavailable);
+    check($attempts === [$failed] && (int)$pdo->query("SELECT COUNT(*) FROM one_registration_snapshots
+        WHERE domain_name LIKE 'backoff-%' AND next_sync_at > UTC_TIMESTAMP(6)")->fetchColumn() === 51,
+        'Registry login failure backs off every due domain, including those beyond the selected batch');
+    $after = readRow($pdo, 'one_registration_snapshots', $cachedName);
+    check($after['automation_id'] === $cached['automation_id'] && $after['public_rdds'] === $cached['public_rdds']
+        && $after['registrar_expires_at'] === $cached['registrar_expires_at'] && $after['registrant_email'] === $cached['registrant_email'],
+        'Backoff preserves the existing registration metadata and stable ID');
+    RegistrationFeed::sync($pdo, $unavailable);
+    check($attempts === [$failed, $healthy] && readRow($pdo, 'one_rdds_domains', 'healthy.com')['public_rdds'] !== null,
+        'Healthy registries progress while the failed registry backs off');
+    $pdo->prepare("UPDATE one_registration_snapshots SET next_sync_at = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND
+        WHERE registry_id = ? AND domain_name LIKE 'backoff-%'")->execute([$failed]);
+    RegistrationFeed::sync($pdo, $connect);
+    check(readRow($pdo, 'one_rdds_domains', 'backoff-01.com')['public_rdds'] !== null,
+        'Backed-off domains sync once their retry is due and the registry recovers');
 } finally {
     $admin->exec("DROP DATABASE `$db`");
 }

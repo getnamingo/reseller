@@ -183,6 +183,16 @@ final class RegistrationFeed
                     }
                 });
             } catch (Throwable $e) {
+                // Back off all due domains at this registry, including unseeded ones
+                // beyond the batch limit, without changing their last known data.
+                $pdo->prepare("INSERT INTO one_registration_snapshots (registry_id, domain_name, reseller_id, next_sync_at)
+                    SELECT o.registry_id, o.object_name, o.reseller_id, UTC_TIMESTAMP(6) + INTERVAL 1 HOUR
+                    FROM object_ownership o {$scope}
+                    LEFT JOIN one_registration_snapshots f ON f.registry_id = o.registry_id
+                        AND f.domain_name = o.object_name AND f.reseller_id = o.reseller_id
+                    WHERE o.registry_id = ? AND o.object_type = 'domain' AND o.active = 1 AND o.job_id IS NULL
+                        AND (f.next_sync_at IS NULL OR f.next_sync_at <= UTC_TIMESTAMP(6))
+                    ON DUPLICATE KEY UPDATE next_sync_at = VALUES(next_sync_at)")->execute([$registryId]);
                 // Avoid copying contact data or EPP authentication details into logs.
                 error_log('ONE registration sync failed for registry ' . $registryId . ' (' . get_class($e) . ').');
             } finally {
