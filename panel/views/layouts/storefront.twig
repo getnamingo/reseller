@@ -17,6 +17,7 @@
         <a href="/search" class="{{ path == '/search' ? 'fw-bold' : 'link-secondary' }}"{% if path == '/search' %} aria-current="page"{% endif %}>Search</a>
         <a href="/pricing" class="{{ path == '/pricing' ? 'fw-bold' : 'link-secondary' }}"{% if path == '/pricing' %} aria-current="page"{% endif %}>Pricing</a>
         <a href="/cart" class="{{ path == '/cart' ? 'fw-bold' : 'link-secondary' }}"{% if path == '/cart' %} aria-current="page"{% endif %}>Cart{% if cart_count %} ({{ cart_count }}){% endif %}</a>
+        {% if registration_lookup_enabled %}<a href="/whois" class="link-secondary">Domain lookup</a>{% endif %}
         <a class="btn btn-sm" href="{{ user ? '/' : '/login' }}">{{ user ? 'My account' : 'Sign in' }}</a>
       </nav>
     </div>

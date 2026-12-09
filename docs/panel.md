@@ -260,6 +260,42 @@ service after changing `PLATFORM_MODE` so the worker picks up the new setting.
 
 Run `php8.5 tests/storefront.php` with the usual disposable `TEST_MYSQL_*` settings.
 
+### Public WHOIS and RDAP client
+
+In registrar mode, configure one or both public registration-data services in
+`.env` to enable `/whois` on the existing HTTPS panel:
+
+```dotenv
+PLATFORM_MODE=registrar
+PANEL_WHOIS_HOST=whois.example.com
+PANEL_RDAP_URL=https://rdap.example.com/domain/
+```
+
+WHOIS uses TCP port 43 and RDAP uses the full HTTPS domain lookup prefix
+(the queried A-label domain is appended to it). Leave either setting blank
+to hide that protocol; if both are blank or the platform is in reseller
+mode, the page and navigation link are unavailable. Public signup and
+storefront pricing do not have to be enabled. Restart/reload the panel's
+PHP-FPM service after changing configuration.
+
+Visitors can look up a single domain without signing in. Unicode domain
+names are converted to A-labels. The page displays the WHOIS response or
+the formatted RDAP record, with the original JSON available for inspection.
+Only the configured servers are queried; the panel does not follow RDAP
+redirects, query arbitrary URLs, connect to EPP or read private registration
+data from the ONE database. Configure public, privacy-filtered endpoints
+without privileged source-IP access: the client displays the public
+response as returned and does not attempt to unredact data. A missing
+record is not a guarantee that the domain can be registered.
+
+Lookups reuse the existing panel CSRF and persistent request limits (25
+per IP and 400 globally per hour), with connection/read timeouts and a
+1 MiB response limit. No registration records are cached in the panel
+database. No database migration or additional web server is needed.
+
+Run `php8.5 tests/registration_lookup.php` and
+`node tests/whois.js` for the lookup and formatting regressions.
+
 ### Stripe payments and domain orders
 
 The Wallet page offers Stripe Checkout in both modes when Stripe is configured.

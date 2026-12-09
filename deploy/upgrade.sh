@@ -115,6 +115,7 @@ apply_upgrade() {
   fi
   add_env_defaults "$APP_DIR/.env" "$APP_DIR/.env.example" \
     '^PANEL_(MAIL_FROM|REGISTRATION_CURRENCY|AUTH_LIMIT_PER_HOUR|RESELLER_AUTO_ASSIGN)$' 'Panel registration and recovery'
+  add_env_defaults "$APP_DIR/.env" "$APP_DIR/.env.example" '^PANEL_(WHOIS_HOST|RDAP_URL)$' 'Public registration lookup'
   add_env_defaults "$APP_DIR/.env" "$APP_DIR/.env.example" '^STRIPE_(SECRET_KEY|WEBHOOK_SECRET|CURRENCIES)$' 'Stripe payments'
   add_env_defaults "$APP_DIR/.env" "$APP_DIR/.env.example" '^INVOICE_B2C_TAX_RULES$' 'Individual purchase tax rules'
   add_env_defaults "$APP_DIR/.env" "$APP_DIR/.env.example" '^DNS_[A-Z0-9_]+$' 'Managed DNS hosting'
