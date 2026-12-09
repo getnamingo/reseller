@@ -98,6 +98,9 @@ final class PanelController
             if ($path === '/validation') {
                 return $this->registrationValidation($request, $response, $input, $ip);
             }
+            if ($path === '/whois') {
+                return $this->registrationLookup($request, $response->withHeader('Cache-Control', 'no-store'), $input, $ip);
+            }
             if (in_array($path, ['/search', '/pricing', '/cart'], true)) {
                 return $this->storefront($request, $response->withHeader('Cache-Control', 'private, no-store'), $input, $ip);
             }
@@ -703,6 +706,25 @@ final class PanelController
             'recovery_codes' => $codes,
             'recovery_download' => base64_encode($text),
         ]);
+    }
+
+    private function registrationLookup(ServerRequestInterface $request, ResponseInterface $response, array $input, string $ip): ResponseInterface
+    {
+        $protocols = RegistrationLookup::protocols();
+        if ($protocols === []) {
+            throw new ApiException(404, 'not_found', 'Page was not found.');
+        }
+        $data = ['title' => 'Domain lookup', 'protocols' => $protocols, 'wide_content' => true];
+        if ($request->getMethod() === 'POST') {
+            $data['domain'] = is_string($input['domain'] ?? null) && strlen($input['domain']) <= 1024 ? $input['domain'] : '';
+            try {
+                $data = array_replace($data, RegistrationLookup::lookup($this->pdo, $input['type'] ?? null, $input['domain'] ?? null, $ip));
+            } catch (ApiException $e) {
+                $data['error'] = $e->getMessage();
+                $response = $response->withStatus($e->httpStatus);
+            }
+        }
+        return $this->render($response, 'whois.twig', $data);
     }
 
     private function registrationValidation(ServerRequestInterface $request, ResponseInterface $response, array $input, string $ip): ResponseInterface
@@ -1324,7 +1346,8 @@ final class PanelController
         }
         $flash = $_SESSION['flash'] ?? null;
         unset($_SESSION['flash']);
-        return $this->view->render($response, $template, $data + ['user' => $this->user, 'csrf' => $_SESSION['csrf'] ?? '', 'flash' => $flash, 'request_path' => $this->requestPath, 'labels' => $this->labels, 'account_email_enabled' => PanelAccounts::emailAvailable()]);
+        return $this->view->render($response, $template, $data + ['user' => $this->user, 'csrf' => $_SESSION['csrf'] ?? '', 'flash' => $flash, 'request_path' => $this->requestPath, 'labels' => $this->labels, 'account_email_enabled' => PanelAccounts::emailAvailable(),
+            'registration_lookup_enabled' => RegistrationLookup::protocols() !== []]);
     }
 
     private function redirect(ResponseInterface $response, string $path): ResponseInterface
