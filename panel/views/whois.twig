@@ -31,6 +31,7 @@
         {% else %}
           <pre>{{ result }}</pre>
         {% endif %}
+        {% if registrant_contact_enabled %}<p><a href="/contact?domain={{ domain|url_encode }}">Contact the domain registrant</a></p>{% endif %}
         <p class="text-secondary mb-0">Registration data is provided by the configured public lookup service. Some contact data may be redacted. A missing record does not guarantee that a domain is available for registration.</p>
       </section>
     {% endif %}

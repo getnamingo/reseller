@@ -194,7 +194,7 @@
     {% if user %}<div class="page-header mb-4"><div class="row align-items-center g-2"><div class="col"><div class="page-pretitle">{{ section ? labels.administration : labels.panel }}</div><h1 class="page-title">{{ title }}</h1></div><div class="col-auto ms-auto d-print-none">{% block page_actions %}{% endblock %}</div></div></div>{% endif %}
     {% block content %}{% endblock %}
   </div></div>
-  <footer class="footer footer-transparent"><div class="container-xl text-center text-secondary">Namingo · {{ labels.panel }} <span class="ms-2"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a>{% if registration_lookup_enabled %} · <a href="/whois">Domain lookup</a>{% endif %}</span></div></footer>
+  <footer class="footer footer-transparent"><div class="container-xl text-center text-secondary">Namingo · {{ labels.panel }} <span class="ms-2"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a>{% if registration_lookup_enabled %} · <a href="/whois">Domain lookup</a>{% endif %}{% if registrant_contact_enabled %} · <a href="/contact">Contact registrant</a>{% endif %}</span></div></footer>
 </main>
 </div>
 {% include 'partials/js.twig' %}

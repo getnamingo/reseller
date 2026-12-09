@@ -324,6 +324,39 @@ database. No database migration or additional web server is needed.
 Run `php8.5 tests/registration_lookup.php` and
 `node tests/whois.js` for the lookup and formatting regressions.
 
+### Public registrant contact relay
+
+In registrar mode, the existing `PANEL_MAIL_FROM` and `SMTP_*` email settings
+enable the public `/contact` page, including direct links such as
+`https://panel.example.com/contact?domain=example.com`. Visitors can also
+follow the contact link from the public WHOIS/RDAP lookup result. No new
+database migration, credentials, scheduler or dependency is needed.
+
+Set `contact_uri` in Namingo Registrar's ONE WHOIS and RDAP configuration
+to the full HTTPS URL of the form (e.g. `https://panel.example.com/contact`).
+The existing ONE drivers append the domain automatically.
+
+The form uses the current private registration feed: for eligible thin
+registries the owner's account email is used, and for thick registries
+the synchronized registrant email is used. Only unambiguous, active
+registrations in the feed's gTLD scope with confirmed registration data
+and an available email are eligible. Missing/incomplete data, disabled
+registries, pending domain/contact operations and deleted registrations are not
+relayed. The form is unavailable in reseller mode or without SMTP settings.
+
+The message is sent from the configured registrar address, with the
+visitor's validated email as Reply-To and explicitly identified as
+unverified. Neither the form nor its responses disclose the private
+recipient. A registrant can choose whether to reply and disclose their
+own address. No message or address is archived by the relay; successful
+submissions redirect back to the form. The existing CSRF and persistent
+hashed rate limits are used (5 messages per IP, sender and domain per hour,
+and 100 globally). The body is bounded plain text; delivery errors do not
+disclose SMTP details.
+
+Run `php8.5 tests/registrant_contact.php` with the disposable database
+test settings.
+
 ### Stripe payments and domain orders
 
 The Wallet page offers Stripe Checkout in both modes when Stripe is configured.
