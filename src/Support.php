@@ -19,21 +19,27 @@ declare(strict_types=1);
 
 namespace Namingo\ResellerApi;
 
+use Closure;
 use PDO;
+use RuntimeException;
 use Throwable;
 
 final class Support
 {
     private const PAGE_SIZE = 50;
+    public const PRIORITIES = ['normal' => 'Normal', 'high' => 'High', 'urgent' => 'Urgent'];
+    public const CATEGORIES = ['general' => 'General', 'domains' => 'Domains', 'billing' => 'Billing',
+        'technical' => 'Technical', 'abuse' => 'Abuse', 'urs' => 'URS'];
 
     public static function listing(PDO $pdo, array $actor, int $page): array
     {
         $admin = (int) $actor['role'] === 0;
         $where = $admin ? '' : ' WHERE t.reseller_id = ?';
+        $order = $admin ? "CASE WHEN t.status = 'open' THEN FIELD(t.priority, 'urgent', 'high', 'normal') ELSE 4 END, " : '';
         $rows = PanelData::rows($pdo, 'SELECT t.*, owner.username AS owner_name, staff.username AS assignee_name
             FROM support_tickets t JOIN resellers owner ON owner.id = t.reseller_id
             LEFT JOIN resellers staff ON staff.id = t.assignee_id' . $where .
-            ' ORDER BY t.updated_at DESC, t.id DESC LIMIT 51 OFFSET ' . (($page - 1) * self::PAGE_SIZE),
+            ' ORDER BY ' . $order . 't.updated_at DESC, t.id DESC LIMIT 51 OFFSET ' . (($page - 1) * self::PAGE_SIZE),
             $admin ? [] : [$actor['id']]);
         $next = count($rows) > self::PAGE_SIZE;
         if ($next) { array_pop($rows); }
@@ -60,13 +66,14 @@ final class Support
     {
         $subject = self::text($input['subject'] ?? null, 'Subject', 150);
         $body = self::text($input['message'] ?? null, 'Message', 8000);
+        [$priority, $category] = self::classification($input, true);
         $id = Util::uuid();
         [$nonce, $cipher] = Crypto::encrypt($subject, 'support-ticket:' . $id);
 
         $pdo->beginTransaction();
         try {
-            $pdo->prepare('INSERT INTO support_tickets (id, reseller_id, subject_nonce, subject_cipher) VALUES (?, ?, ?, ?)')
-                ->execute([$id, $actor['id'], $nonce, $cipher]);
+            $pdo->prepare('INSERT INTO support_tickets (id, reseller_id, subject_nonce, subject_cipher, priority, category) VALUES (?, ?, ?, ?, ?, ?)')
+                ->execute([$id, $actor['id'], $nonce, $cipher, $priority, $category]);
             self::insertMessage($pdo, $id, $actor['id'], false, $body);
             $pdo->commit();
         } catch (Throwable $e) {
@@ -105,6 +112,12 @@ final class Support
                     $pdo->prepare('UPDATE support_tickets SET assignee_id = ? WHERE id = ?')
                         ->execute([$assignee === '' ? null : $assignee, $id]);
                     break;
+                case 'classify':
+                    if (!$admin) { throw new ApiException(403, 'admin_required', 'Only administrators may change ticket classification.'); }
+                    [$priority, $category] = self::classification($input);
+                    $pdo->prepare('UPDATE support_tickets SET priority = ?, category = ? WHERE id = ?')
+                        ->execute([$priority, $category, $id]);
+                    break;
                 default:
                     throw new ApiException(422, 'invalid_ticket_action', 'Choose a valid ticket action.');
             }
@@ -114,6 +127,86 @@ final class Support
             $pdo->rollBack();
             throw $e;
         }
+    }
+
+    /** Send new-ticket notices from the existing SMTP configuration, outside panel requests. */
+    public static function notifyPending(PDO $pdo, ?Closure $send = null): int
+    {
+        if (!PanelAccounts::emailAvailable()) {
+            return 0;
+        }
+        $lock = $pdo->query("SELECT GET_LOCK('namingo-support-notify', 0)")->fetchColumn();
+        if ((int)$lock !== 1) {
+            return 0;
+        }
+        $sent = 0;
+        try {
+            $staff = $pdo->query("SELECT DISTINCT email FROM resellers WHERE role = 0 AND status = 'active'")->fetchAll(PDO::FETCH_COLUMN);
+            $staff = array_values(array_filter(array_unique(array_map('trim', $staff)), static fn (string $email): bool =>
+                filter_var($email, FILTER_VALIDATE_EMAIL) !== false));
+            $tickets = PanelData::rows($pdo, "SELECT t.id, t.priority, t.category, t.notify_staff, t.notify_owner, a.email
+                FROM support_tickets t JOIN resellers a ON a.id = t.reseller_id
+                WHERE t.notify_after <= UTC_TIMESTAMP(6) AND (t.notify_staff = 1 OR t.notify_owner = 1)
+                ORDER BY t.notify_after, t.created_at, t.id LIMIT 20");
+            foreach ($tickets as $ticket) {
+                $retry = false;
+                foreach (['notify_staff' => $staff, 'notify_owner' => [trim($ticket['email'])]] as $field => $recipients) {
+                    if (!(bool)$ticket[$field]) {
+                        continue;
+                    }
+                    $recipients = array_values(array_filter($recipients, static fn (string $email): bool =>
+                        filter_var($email, FILTER_VALIDATE_EMAIL) !== false));
+                    try {
+                        if ($recipients !== []) {
+                            $admin = $field === 'notify_staff';
+                            $mail = Smtp::create();
+                            $mail->Timeout = 10;
+                            $mail->setFrom(Config::required('PANEL_MAIL_FROM'), 'Namingo · ' . PanelLabels::messages()['panel']);
+                            foreach ($recipients as $email) {
+                                if ($admin) {
+                                    $mail->addBCC($email);
+                                } else {
+                                    $mail->addAddress($email);
+                                }
+                            }
+                            $mail->Subject = $admin ? '[' . self::PRIORITIES[$ticket['priority']] . '] New support ticket' : 'New support ticket';
+                            $mail->Body = $admin
+                                ? 'A new support ticket is waiting for review. Category: ' . self::CATEGORIES[$ticket['category']] . '.'
+                                : 'A new support ticket has been created in your account.';
+                            $mail->Body .= "
+
+" . rtrim(Config::required('PANEL_ORIGIN'), '/') .
+                                ($admin ? '/admin/support/' : '/support/') . $ticket['id'] . "
+";
+                            if (!($send === null ? $mail->send() : $send($mail))) {
+                                throw new RuntimeException('Email delivery failed.');
+                            }
+                            ++$sent;
+                        }
+                        // Missing addresses are skipped; never reveal encrypted ticket content by email.
+                        $pdo->prepare("UPDATE support_tickets SET {$field} = 0 WHERE id = ?")->execute([$ticket['id']]);
+                    } catch (Throwable $e) {
+                        $retry = true;
+                        error_log('support.notification_failed ticket=' . $ticket['id'] . ' target=' . $field . ' type=' . get_class($e));
+                    }
+                }
+                $pdo->prepare('UPDATE support_tickets SET notify_after = IF(?, UTC_TIMESTAMP(6) + INTERVAL 5 MINUTE, NULL) WHERE id = ?')
+                    ->execute([(int)$retry, $ticket['id']]);
+            }
+        } finally {
+            $pdo->query("SELECT RELEASE_LOCK('namingo-support-notify')");
+        }
+        return $sent;
+    }
+
+    private static function classification(array $input, bool $defaults = false): array
+    {
+        $priority = $input['priority'] ?? ($defaults ? 'normal' : null);
+        $category = $input['category'] ?? ($defaults ? 'general' : null);
+        if (!is_string($priority) || !isset(self::PRIORITIES[$priority]) || !is_string($category) || !isset(self::CATEGORIES[$category])) {
+            throw new ApiException(422, 'invalid_ticket_classification', 'Choose a valid ticket priority and category.');
+        }
+        return [$priority, $category];
     }
 
     private static function find(PDO $pdo, array $actor, string $id, bool $lock = false): array

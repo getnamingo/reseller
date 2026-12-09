@@ -58,8 +58,10 @@ try {
     };
     check($request('/support')->getHeaderLine('Location') === '/login', 'Support requires sign-in');
     $login('buyer');
-    check(str_contains((string) $request('/support')->getBody(), 'New ticket'), 'Reseller sees ticket creation');
-    $new = ['action' => 'create', 'subject' => 'Private <script>ticket</script>', 'message' => "Private text\n<img src=x onerror=alert(1)>"];
+    $form = (string) $request('/support')->getBody();
+    check(str_contains($form, 'New ticket') && str_contains($form, 'name="priority"') && str_contains($form, 'name="category"')
+        && str_contains($form, 'value="urs"') && str_contains($form, 'value="abuse"'), 'Reseller sees ticket creation and classification');
+    $new = ['action' => 'create', 'subject' => 'Private <script>ticket</script>', 'message' => "Private text\n<img src=x onerror=alert(1)>", 'priority' => 'urgent', 'category' => 'abuse'];
     check($request('/support', $new, false)->getStatusCode() === 403, 'Writes require CSRF');
     check($request('/support', array_replace($new, ['message' => ['invalid']]))->getStatusCode() === 422, 'Reject malformed text');
     $created = $request('/support', $new);
@@ -69,8 +71,11 @@ try {
     check(str_contains($detail->getHeaderLine('Cache-Control'), 'no-store'), 'Ticket response is private');
     $html = (string) $detail->getBody();
     check(str_contains($html, '&lt;script&gt;ticket') && str_contains($html, '&lt;img src=x'), 'Subject and body are escaped');
+    check(str_contains($html, 'Urgent') && str_contains($html, 'Category: Abuse'), 'Ticket displays classification');
     check(!str_contains((string) $pdo->query('SELECT body_cipher FROM support_messages')->fetchColumn(), 'Private text'), 'Message content is encrypted');
     check($request($path, ['action' => 'assign', 'assignee' => $ids['first-admin']])->getStatusCode() === 403, 'Resellers cannot assign tickets');
+
+    check($request($path, ['action'=>'classify', 'priority'=>'normal', 'category'=>'general'])->getStatusCode() === 403, 'Customer cannot reclassify');
 
     $login('other');
     check(!str_contains((string) $request('/support')->getBody(), 'Private') && $request($path)->getStatusCode() === 404, 'Another reseller cannot see the ticket');
@@ -79,6 +84,8 @@ try {
     $login('first-admin');
     $staffPath = '/admin' . $path;
     check(str_contains((string) $request('/admin/support')->getBody(), 'Private'), 'Staff queue shows customer tickets');
+    check($request($staffPath, ['action'=>'classify','priority'=>'high','category'=>'urs'])->getStatusCode() === 303
+        && str_contains((string)$request($staffPath)->getBody(),'Category: URS'), 'Staff can reclassify ticket');
     foreach (['buyer', 'inactive-admin'] as $name) {
         check($request($staffPath, ['action' => 'assign', 'assignee' => $ids[$name]])->getStatusCode() === 422, 'Assignment requires an active administrator');
     }

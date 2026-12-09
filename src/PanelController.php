@@ -874,7 +874,8 @@ final class PanelController
 
         $page = $this->page($request);
         $data = ['title' => 'Support tickets', 'section' => $admin ? 'support' : null, 'support_base' => $base,
-            'page' => $page, 'paginate' => true, 'path' => $id === null ? $base : $base . '/' . $id];
+            'page' => $page, 'paginate' => true, 'path' => $id === null ? $base : $base . '/' . $id,
+            'priorities' => Support::PRIORITIES, 'categories' => Support::CATEGORIES];
         if ($id === null) {
             return $this->render($response, 'support.twig', $data + Support::listing($this->pdo, $actor, $page));
         }

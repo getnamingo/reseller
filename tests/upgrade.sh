@@ -65,6 +65,7 @@ check() { "$@" || { printf 'FAIL: %s\n' "$*" >&2; exit 1; }; checks=$((checks + 
 check bash -n "$root/deploy/upgrade.sh"
 check bash "$root/deploy/upgrade.sh" --help
 check grep -Fq '/etc/cron.d/namingo-reseller-renewals' "$root/deploy/upgrade.sh"
+check grep -Fq '/etc/cron.d/namingo-reseller-support' "$root/deploy/upgrade.sh"
 check grep -Fq '/etc/logrotate.d/namingo-reseller-renewals' "$root/deploy/upgrade.sh"
 for scenario in success configured-mode migrate-failure ready-failure dump-failure; do
   dir=$work/$scenario

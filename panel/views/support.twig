@@ -4,6 +4,10 @@
   <span class="badge {{ ticket.status == 'open' ? 'bg-green-lt' : 'bg-secondary-lt' }}">{{ ticket.status|capitalize }}</span>
 {% endmacro %}
 
+{% macro priority(ticket, priorities) %}
+  <span class="badge {{ ticket.priority == 'urgent' ? 'bg-red-lt' : (ticket.priority == 'high' ? 'bg-orange-lt' : 'bg-secondary-lt') }}">{{ priorities[ticket.priority] }}</span>
+{% endmacro %}
+
 {% block page_actions %}
   {% if ticket is defined %}
     <a class="btn" href="{{ support_base }}">Back to tickets</a>
@@ -17,17 +21,19 @@
   <div class="card">
     <div class="table-responsive">
       <table class="table table-vcenter card-table">
-        <thead><tr><th scope="col">Subject</th><th scope="col">Status</th>{% if section %}<th scope="col">{{ labels.account_role }}</th><th scope="col">Assigned to</th>{% endif %}<th scope="col">Last activity (UTC)</th></tr></thead>
+        <thead><tr><th scope="col">Subject</th><th scope="col">Priority</th><th scope="col">Category</th><th scope="col">Status</th>{% if section %}<th scope="col">{{ labels.account_role }}</th><th scope="col">Assigned to</th>{% endif %}<th scope="col">Last activity (UTC)</th></tr></thead>
         <tbody>
           {% for item in tickets %}
             <tr>
               <td class="text-break"><a class="fw-semibold" href="{{ support_base }}/{{ item.id }}">{{ item.subject }}</a></td>
+              <td>{{ _self.priority(item, priorities) }}</td>
+              <td>{{ categories[item.category] }}</td>
               <td>{{ _self.state(item) }}</td>
               {% if section %}<td>{{ item.owner_name }}</td><td>{{ item.assignee_name|default('Unassigned') }}</td>{% endif %}
               <td class="text-nowrap">{{ item.updated_at|slice(0, 16) }}</td>
             </tr>
           {% else %}
-            <tr><td colspan="{{ section ? 5 : 3 }}" class="text-secondary text-center py-5">No support tickets to display.</td></tr>
+            <tr><td colspan="{{ section ? 7 : 5 }}" class="text-secondary text-center py-5">No support tickets to display.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -43,6 +49,20 @@
           <div class="modal-body">
             <label class="form-label" for="ticket-subject">Subject</label>
             <input class="form-control mb-3" id="ticket-subject" name="subject" maxlength="150" required>
+            <div class="row g-2 mb-3">
+              <div class="col-sm-6">
+                <label class="form-label" for="ticket-priority">Priority</label>
+                <select class="form-select" id="ticket-priority" name="priority">
+                  {% for value, label in priorities %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                </select>
+              </div>
+              <div class="col-sm-6">
+                <label class="form-label" for="ticket-category">Category</label>
+                <select class="form-select" id="ticket-category" name="category">
+                  {% for value, label in categories %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                </select>
+              </div>
+            </div>
             <label class="form-label" for="ticket-message">Message</label>
             <textarea class="form-control" id="ticket-message" name="message" rows="6" maxlength="8000" required></textarea>
           </div>
@@ -56,8 +76,9 @@
     <div class="card-body">
       <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
         <h2 class="card-title mb-0 text-break">{{ ticket.subject }}</h2>
-        {{ _self.state(ticket) }}
+        <div class="d-flex align-items-center gap-2">{{ _self.priority(ticket, priorities) }} {{ _self.state(ticket) }}</div>
       </div>
+      <p class="text-secondary mt-2 mb-2">Category: {{ categories[ticket.category] }}</p>
       {% if section %}
         <p class="text-secondary mt-2 mb-3">Opened by {{ ticket.owner_name }} · Assigned to {{ ticket.assignee_name|default('no one') }}</p>
         <form method="post" action="{{ path }}" class="row g-2 align-items-end mb-3">
@@ -71,6 +92,23 @@
             </select>
           </div>
           <div class="col-auto"><button class="btn" type="submit">Save assignment</button></div>
+        </form>
+        <form method="post" action="{{ path }}" class="row g-2 align-items-end mb-3">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="action" value="classify">
+          <div class="col-sm-4">
+            <label class="form-label" for="edit-ticket-priority">Priority</label>
+            <select class="form-select" id="edit-ticket-priority" name="priority">
+              {% for value, label in priorities %}<option value="{{ value }}"{% if value == ticket.priority %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-sm-4">
+            <label class="form-label" for="edit-ticket-category">Category</label>
+            <select class="form-select" id="edit-ticket-category" name="category">
+              {% for value, label in categories %}<option value="{{ value }}"{% if value == ticket.category %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-auto"><button class="btn" type="submit">Save classification</button></div>
         </form>
       {% endif %}
       <form method="post" action="{{ path }}" class="mt-2">

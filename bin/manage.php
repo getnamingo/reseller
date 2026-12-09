@@ -29,6 +29,7 @@ use Namingo\ResellerApi\EppWorker;
 use Namingo\ResellerApi\Ledger;
 use Namingo\ResellerApi\Ownership;
 use Namingo\ResellerApi\RegistrationFeed;
+use Namingo\ResellerApi\Support;
 use Namingo\ResellerApi\Util;
 use Namingo\ResellerApi\ValidationEpp;
 
@@ -68,6 +69,7 @@ Namingo Reseller EPP API management
   php bin/manage.php tld:revoke RESELLER_UUID REGISTRY_UUID TLD
   php bin/manage.php tld:unassign RESELLER_UUID REGISTRY_UUID TLD
   php bin/manage.php auth:prune
+  php bin/manage.php support:notify
   php bin/manage.php price:set REGISTRY_UUID COMMAND AMOUNT CURRENCY [RESELLER_UUID|global] [TLD|-] [YEARS|0]
   php bin/manage.php price:delete REGISTRY_UUID COMMAND [RESELLER_UUID|global] [TLD|-] [YEARS|0]
   php bin/manage.php object:assign REGISTRY_UUID domain|contact|host NAME RESELLER_UUID [active|deleted]
@@ -485,6 +487,11 @@ try {
             Ledger::rejectDeposit($pdo, $depositId);
             Audit::record($pdo, $resellerId === false ? null : $resellerId, 'admin.deposit_rejected', 'deposit', $depositId);
             echo "Deposit rejected.\n";
+            break;
+
+        case 'support:notify':
+            $sent = Support::notifyPending($pdo);
+            if ($sent > 0) { echo "Sent {$sent} support notification(s).\n"; }
             break;
 
         case 'validation:epp':
