@@ -278,30 +278,72 @@ final class DomainRenewals
         }
     }
 
+    /** Scheduled notices use the customer term, not the registry's auto-renewed expiry. */
+    private static function reminderDomains(): string
+    {
+        $join = '';
+        $expiry = 'o.domain_expires_on';
+        $instant = $id = 'NULL';
+        $email = 'r.email';
+        $eligible = "o.domain_state = 'active' AND o.job_id IS NULL AND r.status = 'active'
+            AND o.expiry_checked_at >= UTC_TIMESTAMP(6) - INTERVAL 1 DAY";
+        if (Config::get('PLATFORM_MODE') === 'registrar') {
+            $join = "LEFT JOIN registry_tlds t ON t.registry_id = o.registry_id
+                    AND t.tld = SUBSTRING_INDEX(o.object_name, '.', -1) AND t.escrow_required = TRUE
+                LEFT JOIN one_registration_feed f ON t.registry_id IS NOT NULL AND f.registry_id = o.registry_id
+                    AND f.domain_name = o.object_name AND f.reseller_id = o.reseller_id";
+            $expiry = 'IF(t.registry_id IS NOT NULL, DATE(f.registrar_expires_at), o.domain_expires_on)';
+            $instant = 'f.registrar_expires_at';
+            $id = 'f.automation_id';
+            $email = 'IF(t.registry_id IS NOT NULL, f.registrant_email, r.email)';
+            // A pending renewal, suspended account or retained deletion must not suppress ERRP.
+            $eligible = "t.registry_id IS NOT NULL OR ({$eligible})";
+        }
+
+        $reminders = self::remindersSql();
+        return "SELECT d.*, DATEDIFF(d.expires_on, UTC_DATE()) AS days_left, CASE
+            WHEN d.registrar_expires_at IS NOT NULL AND d.registrar_expires_at <= UTC_TIMESTAMP(6) THEN
+                IF(d.registrar_expires_at >= UTC_TIMESTAMP(6) - INTERVAL 5 DAY, 'expired_notice_at', NULL)
+            WHEN d.expires_on BETWEEN UTC_DATE() - INTERVAL 5 DAY AND UTC_DATE() - INTERVAL 1 DAY THEN 'expired_notice_at'
+            WHEN d.domain_state = 'active' AND d.expires_on BETWEEN UTC_DATE() AND UTC_DATE() + INTERVAL 7 DAY THEN 'week_notice_at'
+            WHEN d.domain_state = 'active' AND d.expires_on BETWEEN UTC_DATE() + INTERVAL 8 DAY AND UTC_DATE() + INTERVAL 30 DAY THEN 'month_notice_at'
+            END AS notice_column
+            FROM (SELECT o.reseller_id, o.registry_id, o.object_name AS domainname, o.domain_state,
+                {$expiry} AS expires_on, {$instant} AS registrar_expires_at, {$id} AS automation_id, {$email} AS email
+                FROM object_ownership o JOIN resellers r ON r.id = o.reseller_id {$join}
+                WHERE o.object_type = 'domain' AND o.active = 1 AND r.role = 1 AND {$reminders} AND ({$eligible})
+            ) d";
+    }
+
     private function sendNotices(): void
     {
-        $join = self::joinCycle();
-        $reminders = self::remindersSql();
-        $domains = PanelData::rows($this->pdo, "SELECT o.reseller_id, o.registry_id, o.object_name AS domainname,
-                o.domain_expires_on AS expires_on, r.email, DATEDIFF(o.domain_expires_on, UTC_DATE()) AS days_left
-            FROM object_ownership o JOIN resellers r ON r.id = o.reseller_id LEFT JOIN domain_renewal_cycles c ON {$join}
-            WHERE o.object_type = 'domain' AND o.active = 1 AND o.domain_state = 'active' AND o.job_id IS NULL
-            AND r.role = 1 AND r.status = 'active' AND r.email <> '' AND {$reminders}
-            AND o.expiry_checked_at >= UTC_TIMESTAMP(6) - INTERVAL 1 DAY
-            AND o.domain_expires_on BETWEEN UTC_DATE() - INTERVAL 5 DAY AND UTC_DATE() + INTERVAL 30 DAY
+        $source = self::reminderDomains();
+        $domains = PanelData::rows($this->pdo, "SELECT d.*
+            FROM ({$source}) d LEFT JOIN domain_renewal_cycles c
+                ON c.reseller_id = d.reseller_id AND c.registry_id = d.registry_id
+                AND c.domainname = d.domainname AND c.expires_on = d.expires_on
+            WHERE (d.email <> '' OR d.automation_id IS NOT NULL)
             AND (c.notice_retry_at IS NULL OR c.notice_retry_at <= UTC_TIMESTAMP(6))
-            AND ((DATEDIFF(o.domain_expires_on, UTC_DATE()) BETWEEN 8 AND 30 AND c.month_notice_at IS NULL)
-                OR (DATEDIFF(o.domain_expires_on, UTC_DATE()) BETWEEN 0 AND 7 AND c.week_notice_at IS NULL)
-                OR (DATEDIFF(o.domain_expires_on, UTC_DATE()) BETWEEN -5 AND -1 AND c.expired_notice_at IS NULL))
-            ORDER BY o.domain_expires_on, o.registry_id, o.object_name LIMIT " . self::BATCH);
+            AND ((d.notice_column = 'month_notice_at' AND c.month_notice_at IS NULL)
+                OR (d.notice_column = 'week_notice_at' AND c.week_notice_at IS NULL)
+                OR (d.notice_column = 'expired_notice_at' AND c.expired_notice_at IS NULL))
+            ORDER BY d.expires_on, d.registry_id, d.domainname LIMIT " . self::BATCH);
         foreach ($domains as $domain) {
             $this->ensureCycle($domain);
-            $days = (int) $domain['days_left'];
-            if ($days < 0) {
-                $this->notice($domain, 'expired_notice_at', 'Domain expired', "Your domain expired on {$domain['expires_on']} (UTC). Sign in to check the available renewal or restore options.");
+            $expiry = $domain['registrar_expires_at'] === null
+                ? $domain['expires_on'] : substr($domain['registrar_expires_at'], 0, 19);
+            $name = $domain['domainname'];
+            if ($domain['notice_column'] === 'expired_notice_at') {
+                $this->notice($domain, 'expired_notice_at', 'Domain expired',
+                    "Your domain {$name} expired on {$expiry} (UTC). Its services may be interrupted or the registration may already be deleted.\n\n"
+                    . "To keep the domain, sign in using the link below, open Renew domain, choose a renewal period and complete the renewal. "
+                    . "If renewal is no longer available, check the restore options or contact support. Additional fees may apply.");
             } else {
-                $this->notice($domain, $days <= 7 ? 'week_notice_at' : 'month_notice_at', 'Domain renewal reminder',
-                    "Your domain expires on {$domain['expires_on']} (UTC). Sign in to review renewal options and your automatic renewal settings.");
+                $this->notice($domain, $domain['notice_column'], 'Domain renewal reminder',
+                    "Your domain {$name} is scheduled to expire on {$expiry} (UTC). "
+                    . "Renew it before that date to avoid interruption of services or loss of the registration.\n\n"
+                    . "Sign in using the link below, open Renew domain, choose a renewal period and complete the renewal. "
+                    . "If you cannot access the account, contact support. If you have already renewed the domain, no further action is required.");
             }
         }
 
@@ -347,15 +389,22 @@ final class DomainRenewals
 
     private function notice(array $domain, string $column, string $subject, string $message): void
     {
-        $reminders = $column === 'problem_notice_at' ? '1 = 1' : self::remindersSql();
-        $current = PanelData::rows($this->pdo, "SELECT r.email FROM object_ownership o JOIN resellers r ON r.id = o.reseller_id
-            WHERE o.reseller_id = ? AND o.registry_id = ? AND o.object_name = ? AND o.domain_expires_on = ?
-            AND o.object_type = 'domain' AND o.active = 1 AND o.domain_state = 'active' AND o.job_id IS NULL AND r.status = 'active'
-            AND {$reminders}", self::cycleKey($domain))[0] ?? null;
-        if ($current === null || $current['email'] === '') {
+        if ($column === 'problem_notice_at') {
+            $current = PanelData::rows($this->pdo, "SELECT r.email FROM object_ownership o JOIN resellers r ON r.id = o.reseller_id
+                WHERE o.reseller_id = ? AND o.registry_id = ? AND o.object_name = ? AND o.domain_expires_on = ?
+                AND o.object_type = 'domain' AND o.active = 1 AND o.domain_state = 'active' AND o.job_id IS NULL AND r.status = 'active'",
+                self::cycleKey($domain))[0] ?? null;
+        } else {
+            $source = self::reminderDomains();
+            $current = PanelData::rows($this->pdo, "SELECT d.* FROM ({$source}) d
+                WHERE d.reseller_id = ? AND d.registry_id = ? AND d.domainname = ? AND d.expires_on = ?
+                AND d.notice_column = ? AND d.registrar_expires_at <=> ?",
+                [...self::cycleKey($domain), $column, $domain['registrar_expires_at']])[0] ?? null;
+        }
+        if ($current === null || ($current['email'] === '' && !isset($current['automation_id']))) {
             return;
         }
-        $domain['email'] = $current['email'];
+        $domain = $current + $domain;
         $url = '/domains/' . $domain['registry_id'] . '/' . $domain['domainname'] . '#renew';
         if ($this->deliver($domain, $subject, $message, $url)) {
             $this->pdo->prepare("UPDATE domain_renewal_cycles SET {$column} = UTC_TIMESTAMP(6), notice_retry_at = NULL WHERE " . self::CYCLE_KEY)
@@ -368,12 +417,41 @@ final class DomainRenewals
         try {
             $mail = Smtp::create();
             $mail->Timeout = 10;
-            $mail->setFrom(Config::required('PANEL_MAIL_FROM'), 'Namingo');
+            $sender = isset($domain['notice_column']) && Config::get('PLATFORM_MODE') === 'registrar'
+                ? Config::get('INVOICE_SELLER_NAME', 'Domain Registrar') : 'Namingo';
+            $mail->setFrom(Config::required('PANEL_MAIL_FROM'), $sender);
+            if (isset($domain['automation_id']) && !filter_var($domain['email'], FILTER_VALIDATE_EMAIL)) {
+                throw new RuntimeException('No valid renewal notice recipient.');
+            }
             $mail->addAddress($domain['email']);
             $mail->Subject = $subject . ' · ' . $domain['domainname'];
             $mail->Body = $message . "\n\n" . rtrim(Config::required('PANEL_ORIGIN'), '/') . $path . "\n";
             if (!($this->send === null ? $mail->send() : ($this->send)($mail))) {
                 throw new RuntimeException('Email delivery failed.');
+            }
+            if (isset($domain['automation_id'], $domain['notice_column'])) {
+                $type = match ($domain['notice_column']) {
+                    'month_notice_at' => 'errp_30_days',
+                    'week_notice_at' => 'errp_7_days',
+                    'expired_notice_at' => 'errp_expired',
+                };
+                $seconds = strtotime($domain['registrar_expires_at'] . ' UTC') - time();
+                $timely = match ($type) {
+                    'errp_30_days' => $seconds >= 26 * 86400 && $seconds <= 35 * 86400,
+                    'errp_7_days' => $seconds >= 4 * 86400 && $seconds <= 10 * 86400,
+                    'errp_expired' => $seconds <= 0 && $seconds >= -5 * 86400,
+                };
+                // Store the actual sent notice for the existing registrar audit trail.
+                $this->pdo->prepare("INSERT INTO one_registrar_notifications
+                    (domain_id, domain, type, recipient, subject, body, metadata, sent_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))")
+                    ->execute([$domain['automation_id'], $domain['domainname'], $type, $domain['email'],
+                        $mail->Subject, $mail->Body, Util::json(['expires_at' => $domain['expires_on'],
+                            'registrar_expires_at' => $domain['registrar_expires_at'], 'days_until_expiry' => (int)$domain['days_left'],
+                            'within_window' => $timely])]);
+                if (!$timely) {
+                    $this->log('errp_notice_late', $domain, ['type' => $type, 'days_until_expiry' => (int)$domain['days_left']]);
+                }
             }
             return true;
         } catch (Throwable) {
