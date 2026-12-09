@@ -24,3 +24,11 @@ Copyright (c) 2023-2026 Taras Kondratyuk
 Copyright (c) 2025-2026 Namingo contributors
 Copyright (c) 2026 Terbora Ltd.
 These adapted files retain Apache License 2.0; see LICENSE-APACHE-2.0.
+
+The registrant contact client in src/RegistrantContact.php and
+panel/views/registrant_contact.twig is adapted from Namingo's
+fossbilling-namingo-registrar Contact module.
+Copyright (c) 2023-2026 Taras Kondratyuk
+Copyright (c) 2025-2026 Namingo contributors
+Copyright (c) 2026 Terbora Ltd.
+These adapted files retain Apache License 2.0; see LICENSE-APACHE-2.0.

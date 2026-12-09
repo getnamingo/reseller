@@ -1,0 +1,25 @@
+{# Adapted from Namingo Registrar, Copyright (c) 2023-2026 Taras Kondratyuk,
+   Copyright (c) 2025-2026 Namingo contributors, Copyright (c) 2026 Terbora Ltd.
+   SPDX-License-Identifier: Apache-2.0. Modified for ONE's panel. #}
+{% extends 'layouts/app.twig' %}
+{% block content %}
+<div class="card card-md">
+  <div class="card-body">
+    {% if not user %}<h1 class="card-title h2 mb-3">Contact domain registrant</h1>{% endif %}
+    <p class="text-secondary">Send a message without revealing the registrant's private email address.</p>
+    <form method="post" action="/contact">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="registrant-domain" class="form-label">Domain name</label>
+      <input type="text" id="registrant-domain" name="domain" class="form-control mb-3" value="{{ domain }}" placeholder="example.com" maxlength="253" autocapitalize="off" spellcheck="false" required>
+      <label for="registrant-name" class="form-label">Your name</label>
+      <input type="text" name="name" id="registrant-name" class="form-control mb-3" maxlength="100" value="{{ name }}" autocomplete="name" required>
+      <label for="registrant-email" class="form-label">Your email</label>
+      <input type="email" name="email" id="registrant-email" class="form-control mb-3" maxlength="254" value="{{ email }}" autocomplete="email" required>
+      <label for="registrant-message" class="form-label">Your message</label>
+      <textarea id="registrant-message" name="message" class="form-control mb-3" rows="6" maxlength="4000" required>{{ message }}</textarea>
+      <p class="text-secondary small">Your name, email address and message will be sent to the registrant, who may choose to reply directly. Do not include passwords or other sensitive information.</p>
+      <button type="submit" class="btn btn-primary w-100">Send message</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -83,6 +83,8 @@ final class PanelController
         }
         if ($path === '/validation') {
             $response = $response->withHeader('X-Robots-Tag', 'noindex, nofollow');
+        } elseif ($path === '/contact') {
+            $response = $response->withHeader('X-Robots-Tag', 'noindex, nofollow')->withHeader('Cache-Control', 'no-store');
         }
         try {
             if (!in_array($method, ['GET', 'POST'], true)) {
@@ -100,6 +102,9 @@ final class PanelController
             }
             if ($path === '/whois') {
                 return $this->registrationLookup($request, $response->withHeader('Cache-Control', 'no-store'), $input, $ip);
+            }
+            if ($path === '/contact') {
+                return $this->registrantContact($request, $response, $input, $ip);
             }
             if (in_array($path, ['/search', '/pricing', '/cart'], true)) {
                 return $this->storefront($request, $response->withHeader('Cache-Control', 'private, no-store'), $input, $ip);
@@ -727,6 +732,38 @@ final class PanelController
         return $this->render($response, 'whois.twig', $data);
     }
 
+    private function registrantContact(ServerRequestInterface $request, ResponseInterface $response, array $input, string $ip): ResponseInterface
+    {
+        if (!RegistrantContact::available()) {
+            throw new ApiException(404, 'not_found', 'Page was not found.');
+        }
+        $post = $request->getMethod() === 'POST';
+        $domain = $post ? ($input['domain'] ?? null) : ($request->getQueryParams()['domain'] ?? null);
+        $data = ['title' => 'Contact domain registrant', 'domain' => ''];
+        if ($post) {
+            foreach (['name' => 100, 'email' => 254, 'message' => 4000] as $field => $limit) {
+                $value = $input[$field] ?? '';
+                if (is_string($value) && strlen($value) <= 4 * $limit && mb_check_encoding($value, 'UTF-8') && !str_contains($value, "\0")) {
+                    $data[$field] = $value;
+                }
+            }
+        }
+        try {
+            if ($domain !== null && $domain !== '') {
+                $data['domain'] = RegistrantContact::domain($domain);
+            }
+            if ($post) {
+                $domain = RegistrantContact::send($this->pdo, $input, $ip);
+                $_SESSION['flash'] = 'Your message has been forwarded to the domain registrant.';
+                return $this->redirect($response, '/contact?domain=' . rawurlencode($domain));
+            }
+        } catch (ApiException $e) {
+            $data['error'] = $e->getMessage();
+            $response = $response->withStatus($e->httpStatus);
+        }
+        return $this->render($response, 'registrant_contact.twig', $data);
+    }
+
     private function registrationValidation(ServerRequestInterface $request, ResponseInterface $response, array $input, string $ip): ResponseInterface
     {
         if (Config::get('PLATFORM_MODE') !== 'registrar') {
@@ -1348,7 +1385,8 @@ final class PanelController
         $flash = $_SESSION['flash'] ?? null;
         unset($_SESSION['flash']);
         return $this->view->render($response, $template, $data + ['user' => $this->user, 'csrf' => $_SESSION['csrf'] ?? '', 'flash' => $flash, 'request_path' => $this->requestPath, 'labels' => $this->labels, 'account_email_enabled' => PanelAccounts::emailAvailable(),
-            'registration_lookup_enabled' => RegistrationLookup::protocols() !== []]);
+            'registration_lookup_enabled' => RegistrationLookup::protocols() !== [],
+            'registrant_contact_enabled' => RegistrantContact::available()]);
     }
 
     private function redirect(ResponseInterface $response, string $path): ResponseInterface
