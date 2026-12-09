@@ -98,7 +98,8 @@ final class Rgp
         $result = self::result($raw);
         if (($result['code'] ?? 0) !== 1000) { return $result; }
         $data = $raw->response->resData->children('urn:ietf:params:xml:ns:domain-1.0')->infData;
-        $result += ['name' => (string) $data->name, 'clID' => (string) $data->clID, 'status' => [], 'rgp_status' => []];
+        $result += ['name' => (string) $data->name, 'clID' => (string) $data->clID,
+            'exDate' => (string) $data->exDate, 'status' => [], 'rgp_status' => []];
         foreach ($data->status as $status) { $result['status'][] = (string) $status->attributes()->s; }
         if (isset($raw->response->extension)) {
             $rgp = $raw->response->extension->children('urn:ietf:params:xml:ns:rgp-1.0')->infData;

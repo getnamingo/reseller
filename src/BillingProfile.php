@@ -34,7 +34,8 @@ final class BillingProfile
         'invoice_tax_note' => "VARCHAR(1000) NOT NULL DEFAULT ''",
     ];
     public const LIMITS = ['company_number'=>64, 'vat_number'=>32, 'billing_email'=>254, 'billing_city'=>128,
-        'billing_postcode'=>32, 'invoice_tax_mode'=>24, 'invoice_vat_rate'=>6, 'invoice_tax_note'=>1000, 'billing_type'=>10];
+        'billing_postcode'=>32, 'invoice_tax_mode'=>24, 'invoice_vat_rate'=>6, 'invoice_tax_note'=>1000,
+        'billing_type'=>10, 'registrant_state'=>128];
     public const CUSTOMER_FIELDS = ['company','company_number','vat_number','billing_email','address','billing_city','billing_postcode','country_code'];
 
     private const INDIVIDUAL_FIELDS = ['display_name', 'billing_email', 'address', 'billing_city', 'billing_postcode', 'country_code'];
@@ -101,6 +102,20 @@ final class BillingProfile
             $changes[$field] = trim($value);
         }
         $changes['country_code'] = strtoupper($changes['country_code']);
+        if ($allowIndividuals) {
+            foreach (['phone', 'registrant_state'] as $field) {
+                if (array_key_exists($field, $input)) {
+                    if (!is_string($input[$field])) {
+                        throw new ApiException(422, 'invalid_billing', 'Enter the account contact details as text.');
+                    }
+                    $changes[$field] = trim($input[$field]);
+                }
+            }
+            if (!empty($changes['phone'])
+                && preg_match('/^\+(?:[0-9]{1,3}\.[0-9]+|[1-9][0-9]{1,14})$/D', $changes['phone']) !== 1) {
+                throw new ApiException(422, 'invalid_billing', 'Enter a phone number with its international calling code.');
+            }
+        }
         self::validateDetails($changes, $individual);
         Admin::updateAccount($pdo, $owner, $changes);
     }

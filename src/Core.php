@@ -862,6 +862,7 @@ final class Ownership
     public static function finish(PDO $pdo, array $job, string $status, array $result): void
     {
         if (in_array($status, ['unknown', 'pending'], true)) {
+            RegistrationFeed::observe($pdo, $job, $status, $result);
             return; // Keep reservations until the operator verifies the registry outcome.
         }
         $remove = $status === 'succeeded' && ((str_ends_with($job['command'], '.delete') && $job['command'] !== 'domain.delete')
@@ -890,6 +891,7 @@ final class Ownership
                 $insert->execute([$job['registry_id'], self::name($result['id'], 'contact'), $job['reseller_id']]);
             }
         }
+        RegistrationFeed::observe($pdo, $job, $status, $result);
     }
 
     public static function params(array $job): array

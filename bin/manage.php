@@ -28,6 +28,7 @@ use Namingo\ResellerApi\Db;
 use Namingo\ResellerApi\EppWorker;
 use Namingo\ResellerApi\Ledger;
 use Namingo\ResellerApi\Ownership;
+use Namingo\ResellerApi\RegistrationFeed;
 use Namingo\ResellerApi\Util;
 
 $command = $argv[1] ?? 'help';
@@ -265,6 +266,7 @@ try {
             }
             $pdo->prepare('INSERT INTO registry_tlds (registry_id, tld, enabled) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE enabled = VALUES(enabled)')
                 ->execute([$registryId, $tld, (int) ($state === 'enabled')]);
+            RegistrationFeed::markScope($pdo, $registryId);
             Audit::record($pdo, null, 'admin.tld_saved', 'registry', $registryId, null, ['tld' => $tld, 'state' => $state]);
             echo "TLD saved.\n";
             break;
