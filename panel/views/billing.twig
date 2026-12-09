@@ -24,6 +24,10 @@
 <div class="col-md-6"><label class="form-label">Billing email<input class="form-control" type="email" name="billing_email" value="{{ account.billing_email ?: (individual ? account.email : '') }}" maxlength="254" required></label></div>
 <div class="col-md-6"><label class="form-label">Country{% include 'partials/country_select.twig' with {countries: countries, country_name: 'country_code', country_value: account.country_code, country_required: true} only %}</label></div>
 <div class="col-md-6"><label class="form-label">City<input class="form-control" name="billing_city" value="{{ account.billing_city }}" maxlength="128" required></label></div>
+{% if registrar %}
+<div class="col-md-6"><label class="form-label">State or province<input class="form-control" name="registrant_state" value="{{ account.registrant_state }}" maxlength="128" autocomplete="address-level1"></label></div>
+<div class="col-md-6"><label class="form-label">Phone<input class="form-control" type="tel" name="phone" value="{{ account.phone }}" maxlength="32" autocomplete="tel" placeholder="+12025550123"></label></div>
+{% endif %}
 <div class="col-md-6"><label class="form-label">Postal code<input class="form-control" name="billing_postcode" value="{{ account.billing_postcode }}" maxlength="32"{% if not individual %} required{% endif %}></label></div>
 </div>
 <label class="form-label mt-3">{{ individual ? 'Street address' : 'Registered street address' }}<textarea class="form-control" name="address" maxlength="2000" rows="3" required>{{ account.address }}</textarea></label>

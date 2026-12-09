@@ -555,3 +555,87 @@ CREATE TABLE IF NOT EXISTS public_domain_checks (
 ) ENGINE=InnoDB;
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('018_public_storefront');
+
+ALTER TABLE registry_tlds
+    ADD COLUMN IF NOT EXISTS escrow_required BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE resellers
+    ADD COLUMN IF NOT EXISTS registrant_state VARCHAR(128) NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS one_registration_snapshots (
+    automation_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    registry_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    object_type ENUM('domain', 'contact', 'host') NOT NULL DEFAULT 'domain',
+    domain_name VARCHAR(253) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    reseller_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    registrar_expires_at DATETIME(6) NULL,
+    creation_date DATETIME(6) NULL,
+    contact_id VARCHAR(253) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    registrant_name VARCHAR(255) NULL,
+    registrant_organization VARCHAR(255) NULL,
+    registrant_street VARCHAR(1000) NULL,
+    registrant_city VARCHAR(128) NULL,
+    registrant_state VARCHAR(128) NULL,
+    registrant_postal_code VARCHAR(32) NULL,
+    registrant_country CHAR(2) NULL,
+    registrant_phone VARCHAR(32) NULL,
+    registrant_email VARCHAR(254) NULL,
+    public_rdds JSON NULL,
+    next_sync_at DATETIME(6) NULL,
+    UNIQUE KEY one_registration_owner (registry_id, domain_name),
+    INDEX one_registration_contact (registry_id, reseller_id, contact_id),
+    CONSTRAINT one_registration_domain_type CHECK (object_type = 'domain'),
+    CONSTRAINT fk_one_registration_ownership FOREIGN KEY (registry_id, object_type, domain_name)
+        REFERENCES object_ownership (registry_id, object_type, object_name) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS one_registrar_notifications (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    domain_id BIGINT UNSIGNED NULL,
+    domain VARCHAR(253) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    type VARCHAR(40) NOT NULL,
+    recipient VARCHAR(255) NOT NULL,
+    subject VARCHAR(255) NOT NULL,
+    body MEDIUMTEXT NOT NULL,
+    metadata JSON NOT NULL,
+    sent_at DATETIME(6) NOT NULL,
+    INDEX one_notice_domain (domain_id, type, sent_at),
+    INDEX one_notice_type (type, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE VIEW IF NOT EXISTS one_registration_feed AS
+SELECT f.automation_id, f.registry_id, f.domain_name, f.reseller_id, f.registrar_expires_at,
+       f.creation_date, f.public_rdds,
+       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN COALESCE(NULLIF(TRIM(a.display_name), ''), TRIM(a.company)) ELSE f.registrant_name END AS registrant_name,
+       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.company ELSE f.registrant_organization END AS registrant_organization,
+       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.address ELSE f.registrant_street END AS registrant_street,
+       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.billing_city ELSE f.registrant_city END AS registrant_city,
+       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.registrant_state ELSE f.registrant_state END AS registrant_state,
+       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.billing_postcode ELSE f.registrant_postal_code END AS registrant_postal_code,
+       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.country_code ELSE f.registrant_country END AS registrant_country,
+       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.phone ELSE f.registrant_phone END AS registrant_phone,
+       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.email ELSE f.registrant_email END AS registrant_email
+FROM one_registration_snapshots f
+JOIN registries g ON g.id = f.registry_id
+JOIN resellers a ON a.id = f.reseller_id;
+
+CREATE VIEW IF NOT EXISTS one_escrow_domains AS
+SELECT o.object_name AS domain_name, f.registrar_expires_at,
+       f.registrant_name, f.registrant_organization, f.registrant_street,
+       f.registrant_city, f.registrant_state, f.registrant_postal_code,
+       f.registrant_country, f.registrant_phone, f.registrant_email
+FROM object_ownership o
+JOIN registry_tlds t ON t.registry_id = o.registry_id
+    AND t.tld = SUBSTRING_INDEX(o.object_name, '.', -1) AND t.escrow_required = TRUE
+LEFT JOIN one_registration_feed f ON f.registry_id = o.registry_id
+    AND f.domain_name = o.object_name AND f.reseller_id = o.reseller_id
+WHERE o.object_type = 'domain' AND o.active = 1;
+
+CREATE VIEW IF NOT EXISTS one_rdds_domains AS
+SELECT o.object_name AS domain_name, o.domain_expires_on, f.public_rdds
+FROM object_ownership o
+LEFT JOIN one_registration_feed f ON f.registry_id = o.registry_id
+    AND f.domain_name = o.object_name AND f.reseller_id = o.reseller_id
+WHERE o.object_type = 'domain' AND o.active = 1 AND o.domain_state = 'active';
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('019_one_registration_feed');

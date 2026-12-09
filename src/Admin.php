@@ -151,6 +151,7 @@ final class Admin
                         $metadata['tld'] = Access::tld($get('tld'));
                         $pdo->prepare('INSERT INTO registry_tlds (registry_id, tld, enabled) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE enabled = VALUES(enabled)')
                             ->execute([$target, $metadata['tld'], $flag()]);
+                        RegistrationFeed::markScope($pdo, $target);
                         break;
                     case 'tld.public':
                         $target = $id('registry_id');

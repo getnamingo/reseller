@@ -15,6 +15,7 @@ In this guide:
 - [Object ownership and upgrading existing installations](#object-ownership-and-upgrading-existing-installations)
 - [TLS and systemd](#tls-and-systemd)
 - [Operational notes](#operational-notes)
+- [Registrar registration data feed](#registrar-registration-data-feed)
 
 ## Ubuntu 26.04 and Debian 13 installation
 
@@ -146,7 +147,7 @@ Create MariaDB credentials. Keep the same password in `.env`:
 ```sql
 CREATE DATABASE namingo_api CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER 'namingo_api'@'127.0.0.1' IDENTIFIED BY 'replace-with-a-long-random-password';
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES, CREATE VIEW
     ON namingo_api.* TO 'namingo_api'@'127.0.0.1';
 FLUSH PRIVILEGES;
 ```
@@ -167,7 +168,7 @@ After the migration, remove DDL privileges from the long-running account (tempor
 grant them again only for future migrations):
 
 ```sql
-REVOKE CREATE, ALTER, INDEX, REFERENCES
+REVOKE CREATE, ALTER, INDEX, REFERENCES, CREATE VIEW
     ON namingo_api.* FROM 'namingo_api'@'127.0.0.1';
 FLUSH PRIVILEGES;
 ```
@@ -310,7 +311,7 @@ cp -a "$BACKUP/namingo-reseller-api.service" /etc/systemd/system/namingo-reselle
 # Replaces the local app database with the snapshot; later changes will be lost.
 mariadb --no-defaults --protocol=socket --socket=/run/mysqld/mysqld.sock -u root -e 'DROP DATABASE namingo_api;'
 gzip -dc "$BACKUP/database.sql.gz" | mariadb --no-defaults --protocol=socket --socket=/run/mysqld/mysqld.sock -u root
-mariadb --no-defaults --protocol=socket --socket=/run/mysqld/mysqld.sock -u root -e "REVOKE CREATE, ALTER, INDEX, REFERENCES ON namingo_api.* FROM 'namingo_api'@'127.0.0.1';"
+mariadb --no-defaults --protocol=socket --socket=/run/mysqld/mysqld.sock -u root -e "REVOKE CREATE, ALTER, INDEX, REFERENCES, CREATE VIEW ON namingo_api.* FROM 'namingo_api'@'127.0.0.1';"
 rm -rf -- "$RESTORE_DIR"
 systemctl daemon-reload
 systemctl start namingo-reseller-api php8.5-fpm
@@ -448,3 +449,40 @@ sudo systemctl enable --now cron
 ```
 
 Run `php tests/invoices.php` and `php tests/purchase_invoices.php` against a disposable MariaDB database with the existing `TEST_MYSQL_*` settings. Tests generate real PDF bytes and MIME messages, simulate SMTP success/failure, verify encrypted file integrity and account isolation, exercise period/VAT arithmetic and migration recovery, and never contact a real recipient.
+
+## Registrar registration data feed
+
+The normal schema migration installs the feed used by Namingo Registrar's ONE
+drivers. In registrar mode, the existing hourly `bin/renewals.php` job also
+refreshes registration data. It uses ONE's registry connections and reads
+domain info and, where supported, contact info. Existing registrations are
+picked up in batches of up to 50 per run. Registry changes made through ONE
+mark the affected snapshots for refresh. A final purge or transfer out
+removes the snapshot with its ownership row.
+
+ASCII gTLD scope is initialized from configured single-label TLDs, with
+two-letter country codes and reserved names excluded. For IDN gTLDs use
+`REGISTRATION_ESCROW_IDN_TLDS`, a comma-separated list of applicable A-labels.
+The initial expiry comes from a full EPP expiry timestamp. A later registry
+auto-renew refreshes the registry date while the stored registrar term is
+advanced on a confirmed customer renewal.
+
+For Verisign's thin profile, the registrant is the ONE account that owns the
+domain. The feed reads the account name, address, region, phone and account
+email directly, so account edits are reflected immediately. Customers can
+complete these fields in their existing billing profile. With contact-based
+registries, the feed uses the current registry contact. Verified EPP responses
+and the registrant account supply the data automatically. Missing required
+data leaves an incomplete escrow row for the Registrar driver to flag.
+
+Point Registrar's escrow account at `one_escrow_domains`. Its automation
+account also reads the existing ownership/registry tables and
+`one_registration_feed` and writes `one_registrar_notifications`.
+Grant public feed readers access to `one_rdds_domains` only. Its JSON contains
+registry dates, statuses, delegations and DS records when the registry supplies
+them. The existing WHOIS/RDAP drivers in PR #67 still read basic ownership
+data. The private `one_registration_feed` is supplied as a view by this
+migration, with the stable automation ID and creation timestamp already in it.
+
+Run `php tests/registration_feed.php` with the usual disposable MariaDB test
+settings to exercise the lifecycle and both registrant sources.

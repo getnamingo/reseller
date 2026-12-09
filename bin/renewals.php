@@ -17,7 +17,7 @@
  */
 
 
-use Namingo\ResellerApi\{Config, Db, DomainRenewals};
+use Namingo\ResellerApi\{Config, Db, DomainRenewals, RegistrationFeed};
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
@@ -28,7 +28,9 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 Config::load(dirname(__DIR__));
 
 try {
-    (new DomainRenewals(Db::pdo()))->run();
+    $pdo = Db::pdo();
+    (new DomainRenewals($pdo))->run();
+    RegistrationFeed::sync($pdo);
 } catch (Throwable $e) {
     fwrite(STDERR, gmdate('c') . ' Domain renewal run failed (' . get_class($e) . ").\n");
     exit(1);

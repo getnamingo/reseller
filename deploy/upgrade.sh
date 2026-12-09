@@ -39,7 +39,7 @@ setup_scheduled_jobs() {
 }
 
 revoke_migration() {
-  db_root -e "REVOKE CREATE, ALTER, INDEX, REFERENCES ON namingo_api.* FROM 'namingo_api'@'127.0.0.1';"
+  db_root -e "REVOKE CREATE, ALTER, INDEX, REFERENCES, CREATE VIEW ON namingo_api.* FROM 'namingo_api'@'127.0.0.1';"
   MIGRATION_GRANTED=0
 }
 
@@ -106,7 +106,7 @@ apply_upgrade() {
   setfacl -R -m u:caddy:rX "$APP_DIR/panel/public"
 
   # install.sh deliberately removes these privileges after installation.
-  db_root -e "GRANT CREATE, ALTER, INDEX, REFERENCES ON namingo_api.* TO 'namingo_api'@'127.0.0.1';"
+  db_root -e "GRANT CREATE, ALTER, INDEX, REFERENCES, CREATE VIEW ON namingo_api.* TO 'namingo_api'@'127.0.0.1';"
   MIGRATION_GRANTED=1
   setup_scheduled_jobs
   manage migrate
