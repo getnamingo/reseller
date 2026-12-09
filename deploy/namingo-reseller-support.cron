@@ -1,0 +1,4 @@
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Deliver pending new-ticket notices independently of panel requests.
+* * * * * namingo-api /usr/bin/php8.5 /opt/namingo-reseller-api/bin/manage.php support:notify 2>&1 | /usr/bin/logger -t namingo-support

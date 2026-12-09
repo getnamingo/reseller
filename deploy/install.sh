@@ -261,6 +261,7 @@ SQL
   chmod 0640 /var/log/namingo-renewals.log
   install -o root -g root -m 0644 "$APP_DIR/deploy/namingo-reseller-renewals.cron" /etc/cron.d/namingo-reseller-renewals
   install -o root -g root -m 0644 "$APP_DIR/deploy/namingo-reseller-renewals.logrotate" /etc/logrotate.d/namingo-reseller-renewals
+  install -o root -g root -m 0644 "$APP_DIR/deploy/namingo-reseller-support.cron" /etc/cron.d/namingo-reseller-support
   systemctl enable --now cron
   manage migrate
   db_root <<'SQL'

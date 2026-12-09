@@ -674,3 +674,20 @@ ALTER TABLE epp_jobs
     ADD COLUMN IF NOT EXISTS validation_write_intent TINYINT(1) NOT NULL DEFAULT 0;
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('020_domain_validation');
+
+-- Existing tickets remain general/normal and must not trigger a historical mail campaign.
+ALTER TABLE support_tickets
+    ADD COLUMN IF NOT EXISTS priority ENUM('normal', 'high', 'urgent') NOT NULL DEFAULT 'normal',
+    ADD COLUMN IF NOT EXISTS category ENUM('general', 'domains', 'billing', 'technical', 'abuse', 'urs') NOT NULL DEFAULT 'general',
+    ADD COLUMN IF NOT EXISTS notify_staff TINYINT(1) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS notify_owner TINYINT(1) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS notify_after DATETIME(6) NULL,
+    ADD INDEX IF NOT EXISTS idx_support_notify (notify_after);
+
+-- Enable notifications only for new inserts, including tickets opened by external automation.
+ALTER TABLE support_tickets
+    ALTER COLUMN notify_staff SET DEFAULT 1,
+    ALTER COLUMN notify_owner SET DEFAULT 1,
+    ALTER COLUMN notify_after SET DEFAULT CURRENT_TIMESTAMP(6);
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('021_support_ticket_metadata');

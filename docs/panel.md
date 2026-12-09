@@ -113,6 +113,34 @@ the updated API/panel. Existing accounts receive empty optional details. Run
 `tests/admin_editing.php` with the documented `TEST_MYSQL_*` settings to verify account
 editing, token behavior, CLI commands, migration and safe TLD removal.
 
+### Support tickets
+
+Customers and resellers can open support tickets with normal, high or urgent
+priority and a category (General, Domains, Billing, Technical, Abuse or URS).
+Administrators can change priority/category and assign tickets in
+`/admin/support`; open tickets are ordered by priority, then last activity.
+Existing tickets retain their messages and default to General / Normal.
+
+When the existing `PANEL_MAIL_FROM` and `SMTP_*` settings are configured,
+new-ticket notices are sent to the ticket owner's account email and to
+active administrators with valid account email addresses. These notices
+link to the authenticated panel and do not include the encrypted ticket
+subject or message. The existing cron service runs
+`php bin/manage.php support:notify` every minute after install/upgrade;
+database-inserted tickets (including URS automation) are also picked up.
+Delivery failures are retried after five minutes; successfully handled
+recipient groups are not sent again in a normal retry. Historical tickets
+are not mailed on upgrade. Accounts without email addresses are skipped.
+Inspect notification errors with `journalctl -t namingo-support`.
+
+The new metadata columns have backward-compatible defaults. An external
+ticket creator should explicitly set `category = 'urs'` or `'abuse'`
+and the appropriate priority when it knows the notice type; older
+integrations continue to create General / Normal tickets.
+
+Run `php8.5 tests/support_notifications.php` and `php8.5 tests/support.php`
+with the disposable database test settings.
+
 ### Pricing in the control panel
 
 **Administration → Prices** focuses on the paginated price list. The **Add price**
