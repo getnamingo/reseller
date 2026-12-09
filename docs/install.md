@@ -486,3 +486,79 @@ migration, with the stable automation ID and creation timestamp already in it.
 
 Run `php tests/registration_feed.php` with the usual disposable MariaDB test
 settings to exercise the lifecycle and both registrant sources.
+
+
+## Registrar validation EPP bridge
+
+The normal schema migration installs `domain_validation`, the state table
+used by Namingo Registrar's existing validation engine. ONE does not start
+another validation scheduler or issue validation challenges. The ONE
+Registrar driver must use backend `ONE` and the stable `automation_id` from
+`one_registration_feed` as its `domain_id`. Its registrant hash must use
+the feed's nine `registrant_*` fields with the existing Registrar field
+mapping (missing values map to empty strings), as implemented by
+`ValidationEpp::registrantHash()`. Use the current registration or transfer-in
+date, and handle legacy-domain rollout before enabling automatic suspension.
+
+For trusted local automation, the following management commands enqueue a
+read or a status change through the normal EPP worker and return JSON:
+
+```text
+php bin/manage.php validation:epp STATE_ID REQUEST_UUID info
+php bin/manage.php validation:epp STATE_ID REQUEST_UUID add clientHold
+php bin/manage.php validation:epp STATE_ID REQUEST_UUID add clientTransferProhibited
+php bin/manage.php validation:epp STATE_ID REQUEST_UUID rem clientHold
+php bin/manage.php validation:job JOB_UUID
+```
+
+Use a fresh UUID per operation and reuse it to retry the same queue request.
+Poll `validation:job` using the returned `job_id`. Only a succeeded job with
+EPP code 1000 confirms the operation; a no-op returns
+`result.validation_changed = false`. A successful read returns the live
+status list without registry credentials or authInfo. The worker uses ONE's
+own encrypted settings, registry lock and reservation; no registry
+credentials or application key need to be copied into Registrar for this
+bridge.
+
+Only current in-scope gTLD registrations in registrar mode are accepted.
+Suspension requires the current overdue challenge and matching registrant
+hash. Restoration removes only statuses actually added by validation;
+a pre-existing status is never claimed. Successful status changes update
+the validation ownership flags before releasing the reservation. Ordinary
+status removals cannot bypass an overdue or validation-owned lock. A
+suspended customer account or revoked customer grant does not disable the
+registrar's validation obligations. An uncertain registry write is retained
+for reconciliation rather than blindly replayed. Use the existing
+`job:resolve JOB_UUID charge|release` only after confirming the outcome at
+the registry. For validation status writes, `charge` confirms success (the
+job is free) and records the validation-owned status when preflight
+established that a change was needed. If no write was required or preflight
+was interrupted, an already-present status is not claimed. `release`
+rejects the job without changing validation ownership.
+
+The management bridge is for a trusted process on the ONE host with
+permission to invoke these commands. It is not a public API. Registrar's
+ONE driver (Registrar PR #69) uses these operations and waits for confirmed
+EPP completion instead of opening its own registry connection.
+
+The customer-facing confirmation page is available at `/validation` on
+ONE's existing HTTPS panel in registrar mode. Set Registrar's
+`ONE_VALIDATION_URL` to the full panel URL (for example,
+`https://registrar.example.com/validation`). The email challenge is issued
+by Registrar, which stores its token hash in `domain_validation`; no signing
+secret, new database schema or additional web server is needed in ONE.
+Opening the link (GET) displays a confirmation form without verifying
+anything. Submitting the form (POST) uses the existing panel CSRF protection,
+verifies the token against the current in-scope registration and exact
+holder data, and records email verification only. Identical holder details
+under one account may share a challenge; incomplete or ambiguous
+registrations are not confirmed. No login or EPP credentials are required
+by the customer. The next normal Registrar validation run restores only
+validation-owned EPP statuses.
+
+Use the existing panel routing; do not expose private management commands
+or add logging of validation URL query strings or form bodies. Test email
+delivery and confirmation on staging before enabling the Registrar
+validation scheduler and automatic suspension for ONE.
+
+Run `php tests/validation_epp.php` with the disposable MariaDB test settings.

@@ -18,7 +18,7 @@
 declare(strict_types=1);
 
 use GuzzleHttp\Client;
-use Namingo\ResellerApi\{Admin, Auth, PanelApi, PanelController, PanelSession};
+use Namingo\ResellerApi\{Admin, Auth, PanelApi, PanelController, PanelSession, ValidationEpp};
 use Nyholm\Psr7\{Response, ServerRequest};
 use PHPMailer\PHPMailer\PHPMailer;
 use Slim\Views\Twig;
@@ -259,6 +259,41 @@ try {
     $pdo->prepare('UPDATE panel_account_links SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE token_hash = ?')
         ->execute([hash('sha256', $expired, true)]);
     check(request('/verify-email?token=' . $expired)->getStatusCode() === 400, 'Expired links cannot be used');
+
+    // The Registrar contact link belongs to the panel, not the account signup workflow.
+    $pdo->prepare("UPDATE registry_tlds SET escrow_required=1 WHERE registry_id=? AND tld='com'")->execute([$public]);
+    $pdo->prepare("INSERT INTO object_ownership (registry_id,object_type,object_name,reseller_id,active)
+        VALUES (?,'domain','validation.com',?,1)")->execute([$public,$customer]);
+    $pdo->prepare("INSERT INTO one_registration_snapshots (registry_id,domain_name,reseller_id,creation_date,registrar_expires_at,
+        registrant_name,registrant_email,registrant_country)
+        VALUES (?,'validation.com',?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)+INTERVAL 1 YEAR,'Holder','holder@example.test','BG')")
+        ->execute([$public,$customer]);
+    $domainId = $pdo->lastInsertId();
+    $feed = $pdo->query("SELECT * FROM one_registration_feed WHERE automation_id=" . (int)$domainId)->fetch();
+    $hash = ValidationEpp::registrantHash($feed);
+    $key = 'ONE:' . $customer . ':' . $hash;
+    $pdo->prepare("INSERT INTO domain_validation (backend,domain_id,domain_name,verification_key,contact_data_hash,registrant_data_hash,
+        trigger_type,triggered_at,deadline_at)
+        VALUES ('ONE',?,'validation.com',?,?,?,'registration',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)+INTERVAL 15 DAY)")
+        ->execute([$domainId,$key,$hash,$hash]);
+    $stateId = $pdo->lastInsertId();
+    $validationToken = $stateId . '.' . hash_hmac('sha256', "ONE-validation:{$stateId}:{$key}:{$hash}", random_bytes(32));
+    $pdo->prepare('UPDATE domain_validation SET token_hash = ? WHERE id = ?')->execute([hash('sha256',$validationToken),$stateId]);
+    PanelSession::clear();
+    $panel = controller('reseller');
+    check(request('/validation?token=' . $validationToken)->getStatusCode() === 404, 'Registration verification is unavailable in reseller mode');
+    $panel = controller('registrar');
+    $page = request('/validation?token=' . $validationToken);
+    check($page->getStatusCode() === 200 && field($page,'token') === $validationToken && field($page,'csrf') === $_SESSION['csrf']
+        && $page->getHeaderLine('Referrer-Policy') === 'strict-origin' && $page->getHeaderLine('Cache-Control') === 'no-store'
+        && $page->getHeaderLine('X-Robots-Tag') === 'noindex, nofollow', 'Public GET renders a protected confirmation form without requiring login');
+    check(value('SELECT status FROM domain_validation WHERE id=?',[$stateId]) === 'pending', 'Opening the contact link does not verify the holder');
+    check(request('/validation',['token'=>$validationToken],csrf:false)->getStatusCode() === 403
+        && value('SELECT status FROM domain_validation WHERE id=?',[$stateId]) === 'pending', 'Contact verification requires CSRF');
+    $page = request('/validation',['token'=>$validationToken]);
+    check($page->getStatusCode() === 200 && str_contains(body($page),'has been verified') && !str_contains(body($page),$validationToken)
+        && value('SELECT status FROM domain_validation WHERE id=?',[$stateId]) === 'verified', 'POST verifies and does not echo the consumed token');
+    check(request('/validation',['token'=>$validationToken])->getStatusCode() === 400, 'POST rejects replayed contact verification');
 
     echo "PASS: $checks panel account assertions\n";
 } finally {

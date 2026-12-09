@@ -639,3 +639,38 @@ LEFT JOIN one_registration_feed f ON f.registry_id = o.registry_id
 WHERE o.object_type = 'domain' AND o.active = 1 AND o.domain_state = 'active';
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('019_one_registration_feed');
+
+CREATE TABLE IF NOT EXISTS domain_validation (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    backend VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    domain_id BIGINT UNSIGNED NOT NULL,
+    domain_name VARCHAR(253) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    verification_key VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    contact_data_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    registrant_data_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    trigger_type VARCHAR(32) NOT NULL,
+    triggered_at DATETIME(6) NOT NULL,
+    deadline_at DATETIME(6) NOT NULL,
+    status ENUM('pending', 'suspended', 'verified', 'inactive') NOT NULL DEFAULT 'pending',
+    token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    token_issued_at DATETIME(6) NULL,
+    email_sent_at DATETIME(6) NULL,
+    reminder_sent_at DATETIME(6) NULL,
+    verified_at DATETIME(6) NULL,
+    verification_method VARCHAR(32) NULL,
+    verification_note TEXT NULL,
+    client_hold_added TINYINT(1) NOT NULL DEFAULT 0,
+    client_transfer_prohibited_added TINYINT(1) NOT NULL DEFAULT 0,
+    suspended_at DATETIME(6) NULL,
+    restored_at DATETIME(6) NULL,
+    last_error TEXT NULL,
+    is_current TINYINT(1) NULL DEFAULT 1,
+    ended_at DATETIME(6) NULL,
+    UNIQUE KEY one_validation_current (backend, domain_id, is_current),
+    INDEX one_validation_verified (verification_key, registrant_data_hash, verified_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+ALTER TABLE epp_jobs
+    ADD COLUMN IF NOT EXISTS validation_write_intent TINYINT(1) NOT NULL DEFAULT 0;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('020_domain_validation');

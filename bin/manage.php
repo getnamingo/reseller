@@ -30,6 +30,7 @@ use Namingo\ResellerApi\Ledger;
 use Namingo\ResellerApi\Ownership;
 use Namingo\ResellerApi\RegistrationFeed;
 use Namingo\ResellerApi\Util;
+use Namingo\ResellerApi\ValidationEpp;
 
 $command = $argv[1] ?? 'help';
 if ($command === 'key:generate') {
@@ -72,6 +73,8 @@ Namingo Reseller EPP API management
   php bin/manage.php object:assign REGISTRY_UUID domain|contact|host NAME RESELLER_UUID [active|deleted]
   php bin/manage.php deposit:approve DEPOSIT_UUID
   php bin/manage.php deposit:reject DEPOSIT_UUID
+  php bin/manage.php validation:epp STATE_ID REQUEST_UUID info|add|rem [clientHold|clientTransferProhibited]
+  php bin/manage.php validation:job JOB_UUID
   php bin/manage.php job:mark-unknown JOB_UUID
   php bin/manage.php job:resolve JOB_UUID charge|release
 
@@ -482,6 +485,18 @@ try {
             Ledger::rejectDeposit($pdo, $depositId);
             Audit::record($pdo, $resellerId === false ? null : $resellerId, 'admin.deposit_rejected', 'deposit', $depositId);
             echo "Deposit rejected.\n";
+            break;
+
+        case 'validation:epp':
+            $stateId = filter_var($arg(2, 'STATE_ID'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($stateId === false) { throw new RuntimeException('Invalid validation state ID.'); }
+            $created = ValidationEpp::queue($pdo, $stateId, $uuid($arg(3, 'REQUEST_UUID'), 'REQUEST_UUID'),
+                $arg(4, 'info|add|rem'), $argv[5] ?? null);
+            echo Util::json($created) . PHP_EOL;
+            break;
+
+        case 'validation:job':
+            echo Util::json(ValidationEpp::result($pdo, $uuid($arg(2, 'JOB_UUID'), 'JOB_UUID'))) . PHP_EOL;
             break;
 
         case 'job:resolve':
