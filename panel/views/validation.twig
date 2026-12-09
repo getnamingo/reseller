@@ -1,0 +1,19 @@
+{% extends 'layouts/app.twig' %}
+{% block content %}
+<div class="card card-md">
+  <div class="card-body">
+    {% if not user %}<h1 class="card-title h2 mb-4">{{ title }}</h1>{% endif %}
+    {% if confirmed %}
+      <p class="alert alert-success" role="status">Your email address has been verified for the current registration contact details.</p>
+      <p>The registrar will process restoration of any validation-only suspension.</p>
+    {% else %}
+      <p>Confirm that this is your email address and that you received the registration contact verification request.</p>
+      <form action="/validation" method="post">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="token" value="{{ token }}">
+        <button class="btn btn-primary w-100" type="submit">Confirm email address</button>
+      </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

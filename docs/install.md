@@ -492,7 +492,7 @@ settings to exercise the lifecycle and both registrant sources.
 
 The normal schema migration installs `domain_validation`, the state table
 used by Namingo Registrar's existing validation engine. ONE does not start
-another validation scheduler or issue validation challenges. The future ONE
+another validation scheduler or issue validation challenges. The ONE
 Registrar driver must use backend `ONE` and the stable `automation_id` from
 `one_registration_feed` as its `domain_id`. Its registrant hash must use
 the feed's nine `registrant_*` fields with the existing Registrar field
@@ -536,12 +536,29 @@ established that a change was needed. If no write was required or preflight
 was interrupted, an already-present status is not claimed. `release`
 rejects the job without changing validation ownership.
 
-The bridge is for a trusted process on the ONE host with permission to
-invoke these management commands. It is not a public API endpoint. Registrar
-must be updated to use these operations in its ONE driver, respect no-op
-results, and wait for confirmed EPP completion instead of opening its own
-registry connection. Customer contact verification and its endpoint are
-separate; do not enable the Registrar validation job for ONE until those
-integrations and the rollout are ready.
+The management bridge is for a trusted process on the ONE host with
+permission to invoke these commands. It is not a public API. Registrar's
+ONE driver (Registrar PR #69) uses these operations and waits for confirmed
+EPP completion instead of opening its own registry connection.
+
+The customer-facing confirmation page is available at `/validation` on
+ONE's existing HTTPS panel in registrar mode. Set Registrar's
+`ONE_VALIDATION_URL` to the full panel URL (for example,
+`https://registrar.example.com/validation`). The email challenge is issued
+by Registrar, which stores its token hash in `domain_validation`; no signing
+secret, new database schema or additional web server is needed in ONE.
+Opening the link (GET) displays a confirmation form without verifying
+anything. Submitting the form (POST) uses the existing panel CSRF protection,
+verifies the token against the current in-scope registration and exact
+holder data, and records email verification only. Identical holder details
+under one account may share a challenge; incomplete or ambiguous
+registrations are not confirmed. No login or EPP credentials are required
+by the customer. The next normal Registrar validation run restores only
+validation-owned EPP statuses.
+
+Use the existing panel routing; do not expose private management commands
+or add logging of validation URL query strings or form bodies. Test email
+delivery and confirmation on staging before enabling the Registrar
+validation scheduler and automatic suspension for ONE.
 
 Run `php tests/validation_epp.php` with the disposable MariaDB test settings.

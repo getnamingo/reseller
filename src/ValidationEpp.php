@@ -20,6 +20,7 @@ declare(strict_types=1);
 namespace Namingo\ResellerApi;
 
 use PDO;
+use Throwable;
 
 /** The Registrar validation engine owns policy state; ONE owns registry execution. */
 final class ValidationEpp
@@ -63,6 +64,78 @@ final class ValidationEpp
         }
         ksort($data, SORT_STRING);
         return hash('sha256', json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    }
+
+    public static function validToken(mixed $token): bool
+    {
+        return is_string($token) && preg_match('/^[1-9][0-9]{0,18}\.[0-9a-f]{64}$/D', $token) === 1;
+    }
+
+    /** Confirm only an outstanding Registrar challenge for the exact current holder. */
+    public static function confirmToken(PDO $pdo, #[\SensitiveParameter] mixed $token): bool
+    {
+        if (Config::get('PLATFORM_MODE') !== 'registrar' || !self::validToken($token)) {
+            return false;
+        }
+        // Serialize with Registrar's existing validation scheduler.
+        if ((int)$pdo->query("SELECT GET_LOCK('namingo-domain-validation', 3)")->fetchColumn() !== 1) {
+            throw new ApiException(503, 'validation_busy', 'Verification is temporarily busy. Please try again shortly.');
+        }
+        try {
+            $pdo->beginTransaction();
+            $tokenHash = hash('sha256', $token);
+            // The original challenge can cover several domains under one account.
+            // Its state may have been replaced while another member still has this token.
+            $origin = PanelData::rows($pdo, "SELECT verification_key, registrant_data_hash FROM domain_validation
+                WHERE id = ? AND backend = 'ONE' AND token_hash = ? FOR UPDATE",
+                [explode('.', $token, 2)[0], $tokenHash])[0] ?? null;
+            if ($origin === null) {
+                $pdo->rollBack();
+                return false;
+            }
+            $rows = PanelData::rows($pdo, "SELECT v.id AS state_id, f.*
+                FROM domain_validation v
+                JOIN one_registration_feed f ON f.automation_id = v.domain_id AND f.domain_name = v.domain_name
+                JOIN object_ownership o ON o.registry_id = f.registry_id AND o.object_name = f.domain_name
+                    AND o.reseller_id = f.reseller_id AND o.object_type = 'domain'
+                JOIN registry_tlds t ON t.registry_id = o.registry_id AND t.tld = SUBSTRING_INDEX(o.object_name, '.', -1)
+                    AND t.escrow_required = TRUE
+                JOIN registries g ON g.id = f.registry_id AND g.enabled = 1
+                WHERE v.backend = 'ONE' AND v.is_current = 1 AND v.status IN ('pending', 'suspended')
+                    AND v.verified_at IS NULL AND v.token_hash = ? AND v.verification_key = ? AND v.registrant_data_hash = ?
+                    AND o.active = 1 AND o.domain_state = 'active' AND f.registrar_expires_at IS NOT NULL
+                    AND f.creation_date IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM registries other
+                        STRAIGHT_JOIN object_ownership other_domain
+                            ON other_domain.registry_id = other.id AND other_domain.object_type = 'domain'
+                            AND other_domain.object_name = f.domain_name
+                        WHERE other.id <> f.registry_id AND other_domain.active = 1
+                            AND other_domain.domain_state = 'active')
+                FOR UPDATE", [$tokenHash, $origin['verification_key'], $origin['registrant_data_hash']]);
+            $verified = false;
+            $update = $pdo->prepare("UPDATE domain_validation
+                SET status = 'verified', verified_at = UTC_TIMESTAMP(6), verification_method = 'email', last_error = NULL
+                WHERE id = ? AND is_current = 1 AND status IN ('pending', 'suspended') AND verified_at IS NULL AND token_hash = ?");
+            foreach ($rows as $row) {
+                $hash = self::registrantHash($row);
+                if (!filter_var($row['registrant_email'], FILTER_VALIDATE_EMAIL)
+                    || !hash_equals($origin['registrant_data_hash'], $hash)
+                    || !hash_equals($origin['verification_key'], 'ONE:' . $row['reseller_id'] . ':' . $hash)) {
+                    continue;
+                }
+                $update->execute([$row['state_id'], $tokenHash]);
+                $verified = $update->rowCount() === 1 || $verified;
+            }
+            $pdo->commit();
+            return $verified;
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        } finally {
+            $pdo->query("SELECT RELEASE_LOCK('namingo-domain-validation')");
+        }
     }
 
     public static function queue(PDO $pdo, int $stateId, string $requestId, string $action, ?string $status = null): array

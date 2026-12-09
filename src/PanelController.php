@@ -77,9 +77,12 @@ final class PanelController
         $ip = (string) ($request->getServerParams()['REMOTE_ADDR'] ?? 'unknown');
         $this->user = null;
         $accountPage = self::ACCOUNT_PAGES[$path] ?? null;
-        if ($accountPage !== null || str_starts_with($path, '/account/security') || $path === '/login' || str_starts_with($path, '/login/passkey/')) {
+        if ($accountPage !== null || $path === '/validation' || str_starts_with($path, '/account/security') || $path === '/login' || str_starts_with($path, '/login/passkey/')) {
             // Strip token-bearing URLs from referrers while preserving the Origin header on form posts.
             $response = $response->withHeader('Cache-Control', 'no-store')->withHeader('Referrer-Policy', 'strict-origin');
+        }
+        if ($path === '/validation') {
+            $response = $response->withHeader('X-Robots-Tag', 'noindex, nofollow');
         }
         try {
             if (!in_array($method, ['GET', 'POST'], true)) {
@@ -92,6 +95,9 @@ final class PanelController
                 PanelSession::csrf($input['csrf'] ?? null, $request->getHeaderLine('Origin'));
             }
             $this->user = PanelSession::user($this->pdo);
+            if ($path === '/validation') {
+                return $this->registrationValidation($request, $response, $input, $ip);
+            }
             if (in_array($path, ['/search', '/pricing', '/cart'], true)) {
                 return $this->storefront($request, $response->withHeader('Cache-Control', 'private, no-store'), $input, $ip);
             }
@@ -696,6 +702,24 @@ final class PanelController
             'title' => 'Save your recovery codes',
             'recovery_codes' => $codes,
             'recovery_download' => base64_encode($text),
+        ]);
+    }
+
+    private function registrationValidation(ServerRequestInterface $request, ResponseInterface $response, array $input, string $ip): ResponseInterface
+    {
+        if (Config::get('PLATFORM_MODE') !== 'registrar') {
+            throw new ApiException(404, 'not_found', 'Page was not found.');
+        }
+        $post = $request->getMethod() === 'POST';
+        $token = $post ? ($input['token'] ?? null) : ($request->getQueryParams()['token'] ?? null);
+        if ($post) {
+            Auth::limitLogin($this->pdo, 'registration-validation:' . $ip);
+        }
+        if (!ValidationEpp::validToken($token) || ($post && !ValidationEpp::confirmToken($this->pdo, $token))) {
+            throw new ApiException(400, 'invalid_validation_link', 'This verification link is invalid or no longer current. Use your latest validation email or contact support.');
+        }
+        return $this->render($response, 'validation.twig', [
+            'title' => 'Registration contact verification', 'confirmed' => $post, 'token' => $post ? null : $token,
         ]);
     }
 

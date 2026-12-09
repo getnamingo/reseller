@@ -68,9 +68,9 @@ try {
         if ($id === false) {
             $pdo->prepare("INSERT INTO object_ownership (registry_id, object_type, object_name, reseller_id, active)
                 VALUES (?, 'domain', ?, ?, 1)")->execute([$registry, $name, $owner]);
-            $pdo->prepare("INSERT INTO one_registration_snapshots (registry_id, domain_name, reseller_id, registrar_expires_at,
+            $pdo->prepare("INSERT INTO one_registration_snapshots (registry_id, domain_name, reseller_id, creation_date, registrar_expires_at,
                 registrant_name, registrant_email, registrant_country)
-                VALUES (?, ?, ?, UTC_TIMESTAMP(6) + INTERVAL 1 YEAR, 'Holder', 'holder@example.test', 'BG')")
+                VALUES (?, ?, ?, UTC_TIMESTAMP(6) - INTERVAL 16 DAY, UTC_TIMESTAMP(6) + INTERVAL 1 YEAR, 'Holder', 'holder@example.test', 'BG')")
                 ->execute([$registry, $name, $owner]);
             $id = $pdo->lastInsertId();
         }
@@ -264,6 +264,76 @@ try {
     check($ordinaryResult['status'] === 'succeeded' && $ordinaryResult['epp_code'] === null
         && $ordinaryResult['result']['manual_resolution'] === 'charge' && !isset($ordinaryResult['result']['validation_changed']),
         'Ordinary job reconciliation remains unchanged');
+
+    // Use the same token format, verification key and hash contract as Registrar PR #69.
+    $confirmed = $makeState('confirmed.com');
+    $shared = $makeState('shared.com');
+    $deferred = $makeState('deferred.com');
+    $changed = $makeState('new-holder.com');
+    $ambiguous = $makeState('ambiguous.com');
+    $deleted = $makeState('deleted.com');
+    $missingCreation = $makeState('missing-creation.com');
+    $ccToken = $makeState('cc-token.uk');
+    $states = [$confirmed, $shared, $deferred, $changed, $ambiguous, $deleted, $missingCreation, $ccToken];
+    $hash = $pdo->query("SELECT registrant_data_hash FROM domain_validation WHERE id=$confirmed")->fetchColumn();
+    $key = 'ONE:' . $owner . ':' . $hash;
+    $token = $confirmed . '.' . hash_hmac('sha256', "ONE-validation:{$confirmed}:{$key}:{$hash}", random_bytes(32));
+    $tokenHash = hash('sha256', $token);
+    $issue = $pdo->prepare("UPDATE domain_validation SET verification_key=?, token_hash=?, token_issued_at=UTC_TIMESTAMP(6) WHERE id=?");
+    foreach ($states as $id) {
+        $issue->execute([$key, $tokenHash, $id]);
+    }
+    $pdo->exec("UPDATE domain_validation SET status='suspended', client_hold_added=1 WHERE id=$confirmed");
+    $pdo->exec("UPDATE one_registration_snapshots SET registrar_expires_at=NULL WHERE domain_name='deferred.com'");
+    $pdo->exec("UPDATE one_registration_snapshots SET creation_date=NULL WHERE domain_name='missing-creation.com'");
+    $pdo->exec("UPDATE one_registration_snapshots SET registrant_email='new@example.test' WHERE domain_name='new-holder.com'");
+    $pdo->exec("UPDATE object_ownership SET domain_state='deleted' WHERE object_name='deleted.com'");
+    $other = Util::uuid();
+    $pdo->prepare("INSERT INTO registries (id,name,profile,config_nonce,config_cipher) VALUES (?,'Other','generic',?,?)")
+        ->execute([$other,$nonce,$cipher]);
+    $pdo->prepare("INSERT INTO object_ownership (registry_id,object_type,object_name,reseller_id,active)
+        VALUES (?,'domain','ambiguous.com',?,1)")->execute([$other,$owner]);
+    $stateStatus = static function (int $id) use ($pdo): string {
+        return $pdo->query('SELECT status FROM domain_validation WHERE id=' . $id)->fetchColumn();
+    };
+    $jobs = (int)$pdo->query('SELECT COUNT(*) FROM epp_jobs')->fetchColumn();
+    check(!ValidationEpp::confirmToken($pdo, 'invalid') && !ValidationEpp::confirmToken($pdo, ['token'=>$token])
+        && !ValidationEpp::confirmToken($pdo, $confirmed . '.' . str_repeat('0',64))
+        && !ValidationEpp::confirmToken($pdo, $shared . '.' . explode('.', $token)[1]),
+        'Malformed, forged and wrong-origin confirmation tokens are rejected');
+    $_ENV['PLATFORM_MODE'] = 'reseller';
+    check(!ValidationEpp::confirmToken($pdo, $token) && $stateStatus($confirmed) === 'suspended',
+        'Public confirmation is inactive in reseller mode');
+    $_ENV['PLATFORM_MODE'] = 'registrar';
+    $pdo->exec("UPDATE resellers SET status='suspended' WHERE id='$owner'");
+    check(ValidationEpp::confirmToken($pdo, $token) && $stateStatus($confirmed) === 'verified'
+        && $stateStatus($shared) === 'verified', 'One exact shared challenge verifies eligible domains even for a suspended account');
+    check($pdo->query("SELECT verification_method FROM domain_validation WHERE id=$confirmed")->fetchColumn() === 'email'
+        && $flag($confirmed,'client_hold_added') === 1 && (int)$pdo->query('SELECT COUNT(*) FROM epp_jobs')->fetchColumn() === $jobs,
+        'Confirmation records verification only; restoration remains the responsibility of scheduled automation');
+    check($stateStatus($deferred) === 'pending' && $stateStatus($missingCreation) === 'pending'
+        && $stateStatus($changed) === 'pending' && $stateStatus($ambiguous) === 'pending'
+        && $stateStatus($deleted) === 'pending' && $stateStatus($ccToken) === 'pending',
+        'Missing expiry or creation date, changed contact, ambiguous owner, deleted domain and ccTLD cannot be confirmed');
+    check(!ValidationEpp::confirmToken($pdo,$token), 'Replay cannot verify an already verified or otherwise ineligible challenge');
+    $pdo->exec("UPDATE one_registration_snapshots SET registrar_expires_at=UTC_TIMESTAMP(6)+INTERVAL 1 YEAR WHERE domain_name='deferred.com'");
+    check(ValidationEpp::confirmToken($pdo,$token) && $stateStatus($deferred) === 'verified',
+        'An unresolved eligible member may use the original shared link after feed recovery');
+    check(!ValidationEpp::confirmToken($pdo,$token), 'Fully confirmed eligible members cannot be replayed');
+    $fake->statuses = ['clientHold','clientTransferProhibited'];
+    $execute(ValidationEpp::queue($pdo,$confirmed,Util::uuid(),'rem','clientHold'));
+    check($flag($confirmed,'client_hold_added') === 0 && $fake->statuses === ['clientTransferProhibited'],
+        'After confirmation the existing queue restores only validation-owned statuses');
+
+    // If the original state is superseded, a still-current member can confirm its exact shared challenge.
+    $origin = $makeState('origin.com');
+    $member = $makeState('member.com');
+    $token = $origin . '.' . hash_hmac('sha256', "ONE-validation:{$origin}:{$key}:{$hash}", random_bytes(32));
+    $issue->execute([$key,hash('sha256',$token),$origin]);
+    $issue->execute([$key,hash('sha256',$token),$member]);
+    $pdo->exec("UPDATE domain_validation SET is_current=NULL, ended_at=UTC_TIMESTAMP(6) WHERE id=$origin");
+    check(ValidationEpp::confirmToken($pdo,$token) && $stateStatus($member) === 'verified'
+        && $stateStatus($origin) === 'pending', 'A superseded origin cannot itself verify, but a matching unresolved member can');
 } finally {
     $admin->exec("DROP DATABASE `$db`");
 }
