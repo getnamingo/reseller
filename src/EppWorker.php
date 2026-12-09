@@ -97,12 +97,17 @@ final class EppWorker
             }
             $lockAcquired = true;
 
-            $access = $pdo->prepare("SELECT 1 FROM reseller_registries rr JOIN registries r ON r.id = rr.registry_id
-                JOIN resellers u ON u.id = rr.reseller_id
-                WHERE rr.registry_id = ? AND rr.reseller_id = ? AND rr.enabled = 1 AND r.enabled = 1 AND u.status = 'active'");
-            $access->execute([$job['registry_id'], $job['reseller_id']]);
-            if (!$access->fetchColumn()) {
-                throw new ApiException(403, 'registry_not_permitted', 'Registry access has been revoked.');
+            $validationId = $request['validation_id'] ?? null;
+            if ($validationId !== null) {
+                ValidationEpp::authorize($pdo, $validationId, $job['registry_id'], $job['reseller_id'], $job['command'], $request['params']);
+            } else {
+                $access = $pdo->prepare("SELECT 1 FROM reseller_registries rr JOIN registries r ON r.id = rr.registry_id
+                    JOIN resellers u ON u.id = rr.reseller_id
+                    WHERE rr.registry_id = ? AND rr.reseller_id = ? AND rr.enabled = 1 AND r.enabled = 1 AND u.status = 'active'");
+                $access->execute([$job['registry_id'], $job['reseller_id']]);
+                if (!$access->fetchColumn()) {
+                    throw new ApiException(403, 'registry_not_permitted', 'Registry access has been revoked.');
+                }
             }
             if ($job['parent_job_id'] !== null && $job['command'] === 'domain.transfer') {
                 $parent = $pdo->prepare("SELECT * FROM epp_jobs WHERE id = ? AND reseller_id = ? AND registry_id = ? AND command = 'domain.transfer'");
@@ -111,9 +116,11 @@ final class EppWorker
                 if ($parentRow !== false) { $request['params'] = array_replace(Ownership::params($parentRow), $request['params']); }
             }
             CommandCatalog::validateParams($job['command'], $request['params'], $profile);
-            Access::domains($pdo, $job['registry_id'], $job['reseller_id'], $job['command'], $request['params']);
+            if ($validationId === null) {
+                Access::domains($pdo, $job['registry_id'], $job['reseller_id'], $job['command'], $request['params']);
+            }
             Ownership::authorize($pdo, $job['registry_id'], $job['reseller_id'], $job['command'],
-                $request['params'], $profile, $jobId);
+                $request['params'], $profile, $jobId, false, $validationId !== null);
 
             $current = $pdo->prepare('SELECT status FROM epp_jobs WHERE id = ?');
             $current->execute([$jobId]);
@@ -121,7 +128,10 @@ final class EppWorker
                 return ['ok' => true, 'status' => 'unchanged', 'job_uuid' => $jobId];
             }
             $connectionStarted = true;
-            $raw = self::withConnection($profile, $config, static function ($epp) use ($pdo, $job, $request, &$commandAttempted) {
+            $raw = self::withConnection($profile, $config, static function ($epp) use ($pdo, $job, $request, $config, &$commandAttempted) {
+                if (isset($request['validation_id'])) {
+                    return ValidationEpp::execute($pdo, $epp, $config['login']['clID'], $job, $request, $commandAttempted);
+                }
                 if (isset($request['renewal_expiry'])) {
                     $name = $request['params']['domainname'];
                     DomainRenewals::confirmDispatchExpiry($pdo, $job, $name, $request['renewal_expiry'], $epp->domainInfo(['domainname' => $name]));
@@ -138,6 +148,10 @@ final class EppWorker
             $eppCode = isset($result['code']) && is_numeric($result['code']) ? (int) $result['code'] : null;
 
             $status = Lifecycle::status($job['command'], $request['params'], $result);
+            if (isset($request['validation_id']) && $job['command'] === 'domain.update_status'
+                && in_array($status, ['succeeded', 'pending'], true) && $eppCode !== 1000) {
+                $status = 'unknown'; // An unconfirmed policy write must not be replayed or claimed as our status.
+            }
         } catch (RegistryBusyException $e) {
             $result = ['error' => 'registry_busy', 'message' => $e->getMessage()];
             $retryAfter = 5;

@@ -486,3 +486,56 @@ migration, with the stable automation ID and creation timestamp already in it.
 
 Run `php tests/registration_feed.php` with the usual disposable MariaDB test
 settings to exercise the lifecycle and both registrant sources.
+
+
+## Registrar validation EPP bridge
+
+The normal schema migration installs `domain_validation`, the state table
+used by Namingo Registrar's existing validation engine. ONE does not start
+another validation scheduler or issue validation challenges. The future ONE
+Registrar driver must use backend `ONE` and the stable `automation_id` from
+`one_registration_feed` as its `domain_id`. Its registrant hash must use
+the feed's nine `registrant_*` fields with the existing Registrar field
+mapping (missing values map to empty strings), as implemented by
+`ValidationEpp::registrantHash()`. Use the current registration or transfer-in
+date, and handle legacy-domain rollout before enabling automatic suspension.
+
+For trusted local automation, the following management commands enqueue a
+read or a status change through the normal EPP worker and return JSON:
+
+```text
+php bin/manage.php validation:epp STATE_ID REQUEST_UUID info
+php bin/manage.php validation:epp STATE_ID REQUEST_UUID add clientHold
+php bin/manage.php validation:epp STATE_ID REQUEST_UUID add clientTransferProhibited
+php bin/manage.php validation:epp STATE_ID REQUEST_UUID rem clientHold
+php bin/manage.php validation:job JOB_UUID
+```
+
+Use a fresh UUID per operation and reuse it to retry the same queue request.
+Poll `validation:job` using the returned `job_id`. Only a succeeded job with
+EPP code 1000 confirms the operation; a no-op returns
+`result.validation_changed = false`. A successful read returns the live
+status list without registry credentials or authInfo. The worker uses ONE's
+own encrypted settings, registry lock and reservation; no registry
+credentials or application key need to be copied into Registrar for this
+bridge.
+
+Only current in-scope gTLD registrations in registrar mode are accepted.
+Suspension requires the current overdue challenge and matching registrant
+hash. Restoration removes only statuses actually added by validation;
+a pre-existing status is never claimed. Successful status changes update
+the validation ownership flags before releasing the reservation. Ordinary
+status removals cannot bypass an overdue or validation-owned lock. A
+suspended customer account or revoked customer grant does not disable the
+registrar's validation obligations. An uncertain registry write is retained
+for reconciliation rather than blindly replayed.
+
+The bridge is for a trusted process on the ONE host with permission to
+invoke these management commands. It is not a public API endpoint. Registrar
+must be updated to use these operations in its ONE driver, respect no-op
+results, and wait for confirmed EPP completion instead of opening its own
+registry connection. Customer contact verification and its endpoint are
+separate; do not enable the Registrar validation job for ONE until those
+integrations and the rollout are ready.
+
+Run `php tests/validation_epp.php` with the disposable MariaDB test settings.

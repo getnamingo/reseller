@@ -755,7 +755,7 @@ final class Ownership
     }
 
     public static function authorize(PDO $pdo, string $registry, string $reseller, string $command,
-        array $params, string $profile, string $jobId, bool $reserve = false): ?string
+        array $params, string $profile, string $jobId, bool $reserve = false, bool $validation = false): ?string
     {
         if ($command === 'hello' || str_ends_with($command, '.check')) {
             return null;
@@ -781,6 +781,9 @@ final class Ownership
             $stmt = $pdo->prepare('SELECT * FROM object_ownership WHERE registry_id = ? AND object_type = ? AND object_name = ? FOR UPDATE');
             $stmt->execute([$registry, $type, $name]);
             $row = $stmt->fetch();
+            if (!$validation && $type === 'domain') {
+                ValidationEpp::protect($pdo, $registry, $reseller, $name, $command, $params);
+            }
             $followup = false;
             if ($row !== false && $row['reseller_id'] === $reseller && $row['job_id'] !== null && $row['job_id'] !== $jobId) {
                 $parent = $pdo->prepare('SELECT * FROM epp_jobs WHERE id = ? AND reseller_id = ? AND registry_id = ?');
@@ -910,12 +913,16 @@ final class Ledger
         string $idempotencyKey,
         array $params,
         ?array $quote = null,
+        ?int $validationId = null,
     ): array {
         if (preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/D', $idempotencyKey) !== 1) {
             throw new ApiException(422, 'invalid_idempotency_key', 'Idempotency-Key must contain 8-128 safe ASCII characters.');
         }
 
         $request = ['registry_uuid' => $registryId, 'command' => $command, 'params' => $params];
+        if ($validationId !== null) {
+            $request['validation_id'] = $validationId;
+        }
         if (isset($quote['renewal_expiry'])) {
             $request['renewal_expiry'] = $quote['renewal_expiry'];
         }
@@ -938,19 +945,25 @@ final class Ledger
                     throw new ApiException(403, 'account_inactive', 'This account is unavailable for registration.');
                 }
             }
-            $access = $pdo->prepare(
-                'SELECT r.profile FROM registries r JOIN reseller_registries rr ON rr.registry_id = r.id
-                 WHERE r.id = ? AND rr.reseller_id = ? AND r.enabled = 1 AND rr.enabled = 1 LIMIT 1'
-            );
-            $access->execute([$registryId, $resellerId]);
-            if (($profile = $access->fetchColumn()) === false) {
-                throw new ApiException(404, 'registry_not_found', 'Registry is unavailable for this reseller.');
+            if ($validationId !== null) {
+                $profile = ValidationEpp::authorize($pdo, $validationId, $registryId, $resellerId, $command, $params);
+            } else {
+                $access = $pdo->prepare(
+                    'SELECT r.profile FROM registries r JOIN reseller_registries rr ON rr.registry_id = r.id
+                     WHERE r.id = ? AND rr.reseller_id = ? AND r.enabled = 1 AND rr.enabled = 1 LIMIT 1'
+                );
+                $access->execute([$registryId, $resellerId]);
+                if (($profile = $access->fetchColumn()) === false) {
+                    throw new ApiException(404, 'registry_not_found', 'Registry is unavailable for this reseller.');
+                }
             }
 
             CommandCatalog::validateParams($command, $params);
-            Access::domains($pdo, $registryId, $resellerId, $command, $params);
+            if ($validationId === null) {
+                Access::domains($pdo, $registryId, $resellerId, $command, $params);
+            }
             $jobId = Util::uuid();
-            $parentJob = Ownership::authorize($pdo, $registryId, $resellerId, $command, $params, $profile, $jobId, true);
+            $parentJob = Ownership::authorize($pdo, $registryId, $resellerId, $command, $params, $profile, $jobId, true, $validationId !== null);
             if (isset($request['renewal_expiry'])) {
                 DomainRenewals::requireAutomaticTarget($pdo, $resellerId, $registryId, $params['domainname'], $request['renewal_expiry']);
             }
@@ -1065,6 +1078,7 @@ final class Ledger
             }
 
             Transfers::observe($pdo, $job, $status, $result);
+            ValidationEpp::complete($pdo, $job, $status, $result);
             Ownership::finish($pdo, $job, $status, $result);
 
             if ($job['price'] !== '0.0000' && !in_array($status, ['unknown', 'pending'], true)) {
