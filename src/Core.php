@@ -1206,7 +1206,9 @@ final class Ledger
                 }
             }
             $status = $action === 'charge' ? 'succeeded' : 'rejected';
-            Ownership::finish($pdo, $job, $status, []);
+            $validationResult = ValidationEpp::reconciledResult($job, $status);
+            ValidationEpp::complete($pdo, $job, $status, $validationResult);
+            Ownership::finish($pdo, $job, $status, $validationResult);
             $originalResult = null;
             if ($job['response_nonce'] !== null && $job['response_cipher'] !== null) {
                 $originalResult = json_decode(
@@ -1219,11 +1221,12 @@ final class Ledger
             [$nonce, $cipher] = Crypto::encrypt(Util::json([
                 'manual_resolution' => $action,
                 'original_result' => $originalResult,
-            ]), 'job-response:' . $jobId);
+            ] + $validationResult), 'job-response:' . $jobId);
             $finish = $pdo->prepare(
-                'UPDATE epp_jobs SET status = ?, response_nonce = ?, response_cipher = ?, finished_at = UTC_TIMESTAMP(6) WHERE id = ?'
+                'UPDATE epp_jobs SET status = ?, response_nonce = ?, response_cipher = ?, epp_code = COALESCE(?, epp_code),
+                    finished_at = UTC_TIMESTAMP(6) WHERE id = ?'
             );
-            $finish->execute([$status, $nonce, $cipher, $jobId]);
+            $finish->execute([$status, $nonce, $cipher, $validationResult['code'] ?? null, $jobId]);
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {

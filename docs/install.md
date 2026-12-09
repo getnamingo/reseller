@@ -528,7 +528,13 @@ the validation ownership flags before releasing the reservation. Ordinary
 status removals cannot bypass an overdue or validation-owned lock. A
 suspended customer account or revoked customer grant does not disable the
 registrar's validation obligations. An uncertain registry write is retained
-for reconciliation rather than blindly replayed.
+for reconciliation rather than blindly replayed. Use the existing
+`job:resolve JOB_UUID charge|release` only after confirming the outcome at
+the registry. For validation status writes, `charge` confirms success (the
+job is free) and records the validation-owned status when preflight
+established that a change was needed. If no write was required or preflight
+was interrupted, an already-present status is not claimed. `release`
+rejects the job without changing validation ownership.
 
 The bridge is for a trusted process on the ONE host with permission to
 invoke these management commands. It is not a public API endpoint. Registrar

@@ -103,10 +103,15 @@ try {
             return ['code'=>1000];
         }
     };
-    $execute = static function (array $created) use ($pdo, $fake): array {
+    $start = static function (array $created) use ($pdo): array {
+        $pdo->prepare("UPDATE epp_jobs SET status = 'processing' WHERE id = ? AND status = 'queued'")->execute([$created['job_id']]);
         $stmt = $pdo->prepare('SELECT * FROM epp_jobs WHERE id = ?'); $stmt->execute([$created['job_id']]);
         $job = $stmt->fetch();
         $request = json_decode(Crypto::decrypt($job['request_nonce'], $job['request_cipher'], 'job-request:' . $job['id']), true);
+        return [$job, $request];
+    };
+    $execute = static function (array $created) use ($pdo, $fake, $start): array {
+        [$job, $request] = $start($created);
         $attempted = false;
         $result = ValidationEpp::execute($pdo, $fake, 'our-registrar', $job, $request, $attempted);
         Ledger::completeJob($pdo, $job['id'], Lifecycle::status($job['command'], $request['params'], $result), $result, $result['code'] ?? null);
@@ -172,9 +177,7 @@ try {
     $superseded = $makeState('superseded.com');
     $fake->statuses = ['ok'];
     $queued = ValidationEpp::queue($pdo,$superseded,Util::uuid(),'add','clientHold');
-    $stmt = $pdo->prepare('SELECT * FROM epp_jobs WHERE id = ?'); $stmt->execute([$queued['job_id']]);
-    $pending = $stmt->fetch();
-    $request = json_decode(Crypto::decrypt($pending['request_nonce'],$pending['request_cipher'],'job-request:'.$pending['id']),true);
+    [$pending, $request] = $start($queued);
     $attempted = false;
     $confirmed = ValidationEpp::execute($pdo,$fake,'our-registrar',$pending,$request,$attempted);
     $pdo->exec("UPDATE domain_validation SET is_current = NULL WHERE id=$superseded");
@@ -189,10 +192,78 @@ try {
         'Restoration clears ownership when the validation-owned hold is already absent');
     $unknown = $makeState('unknown.com');
     $queued = ValidationEpp::queue($pdo,$unknown,Util::uuid(),'add','clientHold');
+    [$job, $request] = $start($queued);
+    $attempted = false;
+    ValidationEpp::execute($pdo,$fake,'our-registrar',$job,$request,$attempted);
+    // Simulate a lost EPP response after the registry applied the status.
     Ledger::completeJob($pdo,$queued['job_id'],'unknown',['error'=>'registry_command_failed'],null);
-    check($flag($unknown,'client_hold_added') === 0 && ValidationEpp::result($pdo,$queued['job_id'])['status'] === 'unknown',
+    check($attempted && in_array('clientHold',$fake->statuses,true) && $flag($unknown,'client_hold_added') === 0 && ValidationEpp::result($pdo,$queued['job_id'])['status'] === 'unknown',
         'Uncertain writes do not claim status ownership');
     denied(fn () => ValidationEpp::queue($pdo,$unknown,Util::uuid(),'add','clientHold'),'object_busy','Uncertain write is not replayed');
+    Ledger::resolveUnknown($pdo,$queued['job_id'],'charge');
+    $result = ValidationEpp::result($pdo,$queued['job_id']);
+    check($result['status'] === 'succeeded' && $result['epp_code'] === 1000 && $result['result']['code'] === 1000
+        && $result['result']['validation_changed'] === true && $flag($unknown,'client_hold_added') === 1,
+        'Confirmed unknown suspension claims the hold and exposes the successful outcome');
+    $pdo->exec("UPDATE domain_validation SET status='verified', verified_at=UTC_TIMESTAMP(6) WHERE id=$unknown");
+    // A restoration can also lose its confirmation.
+    $queued = ValidationEpp::queue($pdo,$unknown,Util::uuid(),'rem','clientHold');
+    [$job, $request] = $start($queued);
+    $attempted = false;
+    ValidationEpp::execute($pdo,$fake,'our-registrar',$job,$request,$attempted);
+    Ledger::completeJob($pdo,$queued['job_id'],'unknown',['error'=>'registry_command_failed'],null);
+    Ledger::resolveUnknown($pdo,$queued['job_id'],'charge');
+    $result = ValidationEpp::result($pdo,$queued['job_id']);
+    check($result['result']['validation_changed'] === true && $flag($unknown,'client_hold_added') === 0
+        && !in_array('clientHold',$fake->statuses,true), 'Confirmed unknown restoration clears ownership');
+    $preexisting = $makeState('preexisting.com');
+    $fake->statuses = ['clientHold'];
+    $queued = ValidationEpp::queue($pdo,$preexisting,Util::uuid(),'add','clientHold');
+    [$job, $request] = $start($queued);
+    $attempted = false;
+    ValidationEpp::execute($pdo,$fake,'our-registrar',$job,$request,$attempted);
+    Ledger::completeJob($pdo,$queued['job_id'],'unknown',['error'=>'worker_interrupted'],null);
+    Ledger::resolveUnknown($pdo,$queued['job_id'],'charge');
+    $result = ValidationEpp::result($pdo,$queued['job_id']);
+    check(!$attempted && $result['result']['validation_changed'] === false && $flag($preexisting,'client_hold_added') === 0,
+        'Reconciliation of a no-op does not claim a pre-existing hold');
+    $interrupted = $makeState('interrupted.com');
+    $queued = ValidationEpp::queue($pdo,$interrupted,Util::uuid(),'add','clientHold');
+    $start($queued);
+    Ledger::completeJob($pdo,$queued['job_id'],'unknown',['error'=>'worker_interrupted'],null);
+    Ledger::resolveUnknown($pdo,$queued['job_id'],'charge');
+    check(ValidationEpp::result($pdo,$queued['job_id'])['result']['validation_changed'] === false
+        && $flag($interrupted,'client_hold_added') === 0, 'Interrupted preflight does not claim an existing hold');
+    $rejected = $makeState('rejected.com');
+    $fake->statuses = ['ok'];
+    $queued = ValidationEpp::queue($pdo,$rejected,Util::uuid(),'add','clientTransferProhibited');
+    [$job, $request] = $start($queued);
+    $attempted = false;
+    ValidationEpp::execute($pdo,$fake,'our-registrar',$job,$request,$attempted);
+    // The registry did not retain the requested lock.
+    $fake->statuses = ['ok'];
+    Ledger::completeJob($pdo,$queued['job_id'],'unknown',['error'=>'registry_command_failed'],null);
+    Ledger::resolveUnknown($pdo,$queued['job_id'],'release');
+    check(ValidationEpp::result($pdo,$queued['job_id'])['status'] === 'rejected'
+        && $flag($rejected,'client_transfer_prohibited_added') === 0, 'Rejected unknown writes do not claim ownership');
+    $execute(ValidationEpp::queue($pdo,$rejected,Util::uuid(),'add','clientTransferProhibited'));
+    $pdo->exec("UPDATE domain_validation SET status='verified', verified_at=UTC_TIMESTAMP(6) WHERE id=$rejected");
+    $queued = ValidationEpp::queue($pdo,$rejected,Util::uuid(),'rem','clientTransferProhibited');
+    [$job, $request] = $start($queued);
+    $attempted = false;
+    ValidationEpp::execute($pdo,$fake,'our-registrar',$job,$request,$attempted);
+    $fake->statuses = ['clientTransferProhibited'];
+    Ledger::completeJob($pdo,$queued['job_id'],'unknown',['error'=>'registry_command_failed'],null);
+    Ledger::resolveUnknown($pdo,$queued['job_id'],'release');
+    check($flag($rejected,'client_transfer_prohibited_added') === 1, 'Rejected restoration retains validation ownership');
+    $ordinaryUnknown = Ledger::createJob($pdo,$owner,$registry,'domain.update_status','ordinary-' . Util::uuid(),
+        ['domainname'=>'owned.com','command'=>'rem','status'=>'clientTransferProhibited']);
+    Ledger::completeJob($pdo,$ordinaryUnknown['job_id'],'unknown',['error'=>'registry_command_failed'],null);
+    Ledger::resolveUnknown($pdo,$ordinaryUnknown['job_id'],'charge');
+    $ordinaryResult = Ledger::fetchJob($pdo,$ordinaryUnknown['job_id']);
+    check($ordinaryResult['status'] === 'succeeded' && $ordinaryResult['epp_code'] === null
+        && $ordinaryResult['result']['manual_resolution'] === 'charge' && !isset($ordinaryResult['result']['validation_changed']),
+        'Ordinary job reconciliation remains unchanged');
 } finally {
     $admin->exec("DROP DATABASE `$db`");
 }

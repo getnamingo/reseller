@@ -156,6 +156,12 @@ final class ValidationEpp
         if ($present === ($params['command'] === 'add')) {
             return ['code' => 1000, 'validation_changed' => false, 'status' => $statuses];
         }
+        // Record that preflight requires a change before sending an uncertain write.
+        $intent = $pdo->prepare("UPDATE epp_jobs SET validation_write_intent = 1 WHERE id = ? AND status = 'processing'");
+        $intent->execute([$job['id']]);
+        if ($intent->rowCount() !== 1) {
+            throw new ApiException(409, 'validation_job_changed', 'Validation job is no longer processing.');
+        }
         $attempted = true;
         $result = Util::normalize($epp->domainUpdateStatus($params));
         if (!is_array($result)) {
@@ -163,6 +169,20 @@ final class ValidationEpp
         }
         $result['validation_changed'] = (int)($result['code'] ?? 0) === 1000 && !isset($result['error']);
         return $result;
+    }
+
+    /** An operator-confirmed write is owned only if preflight established that a change was needed. */
+    public static function reconciledResult(array $job, string $status): array
+    {
+        if ($job['command'] !== 'domain.update_status' || $status !== 'succeeded'
+            || !str_starts_with($job['idempotency_key'], 'validation-')) {
+            return [];
+        }
+        $request = json_decode(Crypto::decrypt($job['request_nonce'], $job['request_cipher'], 'job-request:' . $job['id']), true, 32, JSON_THROW_ON_ERROR);
+        if (!isset($request['validation_id'])) {
+            return [];
+        }
+        return ['code' => 1000, 'validation_changed' => (bool)$job['validation_write_intent']];
     }
 
     /** Persist ownership of confirmed status changes before releasing the domain reservation. */

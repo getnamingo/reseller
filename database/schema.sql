@@ -670,4 +670,7 @@ CREATE TABLE IF NOT EXISTS domain_validation (
     INDEX one_validation_verified (verification_key, registrant_data_hash, verified_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+ALTER TABLE epp_jobs
+    ADD COLUMN IF NOT EXISTS validation_write_intent TINYINT(1) NOT NULL DEFAULT 0;
+
 INSERT IGNORE INTO schema_migrations (version) VALUES ('020_domain_validation');
