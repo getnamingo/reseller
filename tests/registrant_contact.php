@@ -151,15 +151,20 @@ try {
         $panel=new \Namingo\ResellerApi\PanelController($pdo,
             \Slim\Views\Twig::create(dirname(__DIR__).'/panel/views',['autoescape'=>'html']),
             new \Namingo\ResellerApi\PanelApi(new \GuzzleHttp\Client()));
-        $request=static function(?array $form=null) use($panel) {
-            $req=new \Nyholm\Psr7\ServerRequest($form===null?'GET':'POST','https://panel.example.test/contact?domain=example.com',
+        $request=static function(?array $form=null,string $path='/contact?domain=example.com') use($panel) {
+            $req=new \Nyholm\Psr7\ServerRequest($form===null?'GET':'POST','https://panel.example.test'.$path,
                 $form===null?[]:['Origin'=>'https://panel.example.test'],'','1.1',['REMOTE_ADDR'=>'203.0.113.50']);
-            return $panel->handle($req->withQueryParams(['domain'=>'example.com'])->withParsedBody($form),new \Nyholm\Psr7\Response());
+            parse_str((string)parse_url($path,PHP_URL_QUERY),$query);
+            return $panel->handle($req->withQueryParams($query)->withParsedBody($form),new \Nyholm\Psr7\Response());
         };
         $page=$request();
         check($page->getStatusCode()===200 && $page->getHeaderLine('Cache-Control')==='no-store'
             && str_contains((string)$page->getBody(),'value="example.com"') && !str_contains((string)$page->getBody(),'holder@example.test'),
             'Public page prefills domain and never renders private email');
+        $policy=$request(path:'/privacy');
+        check($policy->getStatusCode()===200 && str_contains((string)$policy->getBody(),'Registrant contact relay')
+            && str_contains((string)$policy->getBody(),'message are forwarded to the domain registrant'),
+            'Privacy policy receives the enabled relay flag through the isolated include');
         check($request($input)->getStatusCode()===403,'Public POST requires CSRF');
         $pdo->exec('DELETE FROM panel_auth_limits');
         $page=$request(array_replace($input,['domain'=>'duplicate.com','csrf'=>$_SESSION['csrf']]));
@@ -167,7 +172,13 @@ try {
             && !str_contains((string)$page->getBody(),'holder@example.test'),'Unavailable registration returns a safe form and escaped visitor text');
         $_ENV['PLATFORM_MODE']='reseller';
         check($request()->getStatusCode()===404,'Public route unavailable in reseller mode');
+        check(!str_contains((string)$request(path:'/privacy')->getBody(),'Registrant contact relay'),
+            'Privacy disclosure is hidden in reseller mode');
         $_ENV['PLATFORM_MODE']='registrar';
+        $_ENV['PANEL_MAIL_FROM']='';
+        check(!str_contains((string)$request(path:'/privacy')->getBody(),'Registrant contact relay'),
+            'Privacy disclosure is hidden without the relay mail settings');
+        $_ENV['PANEL_MAIL_FROM']='relay@example.test';
     } else {
         echo "SKIP full panel render (Composer dependencies unavailable)\n";
     }
