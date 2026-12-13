@@ -262,6 +262,11 @@ final class PanelController
                 if ((int) $this->user['role'] !== 0) {
                     throw new ApiException(403, 'admin_required', 'Administrator access is required.');
                 }
+                if ($path === '/admin/mosapi') {
+                    $response = $response->withHeader('Cache-Control', 'private, no-store');
+                    return $this->render($response, 'mosapi.twig', ['title' => 'ICANN MoSAPI Monitor',
+                        'monitor' => (new MosapiMonitor($this->pdo))->data($method === 'POST')]);
+                }
                 if ($path === '/admin/tlds' && $method === 'GET') {
                     return $this->redirect($response, '/admin/registries');
                 }
@@ -1448,7 +1453,8 @@ final class PanelController
         unset($_SESSION['flash']);
         return $this->view->render($response, $template, $data + ['user' => $this->user, 'csrf' => $_SESSION['csrf'] ?? '', 'flash' => $flash, 'request_path' => $this->requestPath, 'labels' => $this->labels, 'account_email_enabled' => PanelAccounts::emailAvailable(),
             'registration_lookup_enabled' => RegistrationLookup::protocols() !== [],
-            'registrant_contact_enabled' => RegistrantContact::available()]);
+            'registrant_contact_enabled' => RegistrantContact::available(),
+            'mosapi_enabled' => MosapiMonitor::enabled()]);
     }
 
     private function redirect(ResponseInterface $response, string $path): ResponseInterface
