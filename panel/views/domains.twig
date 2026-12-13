@@ -45,6 +45,7 @@
     </label>
     <div class="registration-nameservers-default bg-surface-secondary rounded p-3 mt-3">
       <div class="text-secondary mb-1">Automatically assigned</div>
+      {% if auto_dns %}<div class="text-success mb-2">We’ll create your DNS zone after registration.</div>{% endif %}
       <ul class="list-unstyled mb-0">{% for server in registrar_nameservers %}<li>{{ server }}</li>{% endfor %}</ul>
     </div>
     <div class="registration-nameservers-custom mt-3">

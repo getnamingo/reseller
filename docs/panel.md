@@ -771,7 +771,10 @@ or project. Review the provider after a failed or uncertain DNS change.
 Set `DNS_NAMESERVERS` to the comma-separated registrar nameserver set.
 In registrar mode, customer and administrator registration forms preselect the
 configured nameservers and offer custom nameservers and glue. The selector uses
-`DNS_NAMESERVERS` even when DNS hosting is disabled. A DNS tab appears when a
+`DNS_NAMESERVERS` even when DNS hosting is disabled. With a supported `DNS_PROVIDER`, both modes
+offer these defaults and request a Cardo zone after successful panel registration.
+Custom nameservers skip zone creation. If provisioning fails, check the provider
+and retry from DNS without registering the domain again. A DNS tab appears when a
 domain's synced delegation matches that set. Use **Sync domain** to update the check. The zone editor publishes records through Cardo DNS, and the
 domain's existing nameserver controls manage registrar delegation. Provider-generated
 and externally maintained records are managed at the provider. Available record

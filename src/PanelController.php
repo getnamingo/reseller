@@ -1134,6 +1134,7 @@ final class PanelController
             'version' => $version, 'batch' => $batch, 'page' => $this->page($request),
             'resellers' => $admin ? PanelData::rows($this->pdo, 'SELECT id, username FROM resellers ORDER BY username') : [],
             'retail_checkout' => $retail, 'purchase_invoicing' => $retail && Invoices::enabled(),
+            'auto_dns' => DnsZones::enabled(),
             'registrar_nameservers' => $domain === null ? DomainParams::registrarNameservers() : [],
             'registry_fields' => DomainParams::REGISTRATION_FIELDS,
             'registration_form_open' => $cartListing !== null || ($retail && array_key_exists('register', $request->getQueryParams())),

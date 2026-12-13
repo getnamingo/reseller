@@ -488,6 +488,19 @@ final class Domains
                     continue;
                 }
                 if ($job['status'] !== 'succeeded') { break; }
+                if (isset($step['dns'])) {
+                    // Registration is settled. Never retry an EPP write because DNS failed.
+                    try {
+                        if ($step['dns']['provider'] !== Config::get('DNS_PROVIDER')
+                            || $step['dns']['servers'] !== DomainParams::registrarNameservers()) {
+                            throw new \RuntimeException('DNS settings changed during registration.');
+                        }
+                        DnsZones::change($pdo, $row['reseller_id'], $row['registry_id'], $row['domainname'], ['action' => 'create']);
+                        $step['message'] = trim($step['message'] . ' DNS zone ready.');
+                    } catch (\Throwable) {
+                        $step['message'] = trim($step['message'] . ' Domain registered. Check DNS hosting before retrying zone creation.');
+                    }
+                }
             } catch (ApiException $e) {
                 $step['message'] = $e->errorCode . ': ' . $e->getMessage();
                 if ($step['job_uuid'] === null && $step['command'] === 'host.create' && isset($step['check']) && $e->errorCode === 'object_busy') {
