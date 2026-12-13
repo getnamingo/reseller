@@ -709,3 +709,7 @@ LEFT JOIN registry_tlds c ON c.registry_id = o.registry_id
 WHERE o.object_type = 'domain' AND (g.registry_id IS NOT NULL OR c.registry_id IS NOT NULL);
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('022_registrant_verification');
+
+ALTER TABLE registry_tlds ADD COLUMN IF NOT EXISTS use_tmch TINYINT(1) NOT NULL DEFAULT 0;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('023_tmch_claims');

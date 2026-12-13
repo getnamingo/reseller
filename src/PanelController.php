@@ -100,6 +100,9 @@ final class PanelController
             if ($path === '/validation') {
                 return $this->registrationValidation($request, $response, $input, $ip);
             }
+            if ($path === '/tmch' && $method === 'GET') {
+                return $this->tmchPage($request, $response);
+            }
             if ($path === '/whois') {
                 return $this->registrationLookup($request, $response->withHeader('Cache-Control', 'no-store'), $input, $ip);
             }
@@ -269,7 +272,7 @@ final class PanelController
                     if ($method === 'POST') {
                         $allowed = match ($view) {
                             'edit' => ['registry.save', 'registry.status', 'registry.public', 'registry.access'],
-                            'tlds' => ['tld.save', 'tld.delete', 'tld.public'],
+                            'tlds' => ['tld.save', 'tld.delete', 'tld.public', 'tld.tmch'],
                             'permissions' => ['tld.access', 'tld.unassign'],
                         };
                         $action = $input['action'] ?? '';
@@ -585,6 +588,10 @@ final class PanelController
             if (!Domains::checkoutEnabled($this->user)) {
                 throw new ApiException(403, 'order_unavailable', 'Domain checkout is available for registrar customers.');
             }
+            if (($input['action'] ?? null) === 'accept_claims') {
+                Domains::acceptClaims($this->pdo, $owner, $id, $input['accepted'] ?? null);
+                return $this->redirect($response, $path);
+            }
             if (($input['action'] ?? null) === 'wallet') {
                 try {
                     Domains::payOrderFromWallet($this->pdo, $owner, $id);
@@ -632,15 +639,39 @@ final class PanelController
             'transfer-request' => '/transfers',
             default => '/domains?register=' . rawurlencode($order['domainname']) . '#create-domain',
         };
+        $notice = null;
+        $availability = $order['status'] === 'review' ? Domains::orderAvailability($this->pdo, $order, $notice) : null;
         return $this->render($response->withHeader('Cache-Control', 'no-store'), 'order.twig', [
             'title' => Domains::orderLabel($action) . ' · ' . $order['domainname'],
             'id' => $id, 'action' => $action, 'domain_url' => $domainUrl, 'retry_url' => $retryUrl, 'status' => $order['status'],
             'years' => $order['data']['years'], 'price' => $price, 'currency' => $order['order_currency'],
-            'availability' => $order['status'] === 'review' ? Domains::orderAvailability($this->pdo, $order) : null,
+            'availability' => $availability, 'tmch_notice' => $notice, 'domain_name' => $order['domainname'],
             'enough_wallet' => Util::compareMoney($this->user['available_balance'], $price) >= 0,
             'stripe_enabled' => StripeGateway::enabled(), 'payment' => $payment,
             'checkout_enabled' => Domains::checkoutEnabled($this->user),
             'job_id' => $lastStep['job_uuid'], 'message' => $lastStep['message'] ?? '', 'tax' => $tax, 'document' => $document,
+        ]);
+    }
+
+    private function tmchPage(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
+    {
+        $id = $request->getQueryParams()['check'] ?? null;
+        $name = '';
+        $notice = null;
+        if ($id !== null) {
+            if ($this->user === null || !is_string($id) || !Util::isUuid($id)) {
+                throw new ApiException(404, 'notice_not_found', 'The claims notice was not found.');
+            }
+            $check = Ledger::fetchJob($this->pdo, $id, $this->user['id']);
+            $entry = $check['result']['domains'][0] ?? [];
+            $name = $entry['name'] ?? '';
+            $notice = $check['command'] === 'domain.check' && $check['status'] === 'succeeded' ? ($entry['tmch_notice'] ?? null) : null;
+            if ($notice === null || strtotime($notice['notAfter']) <= time()) {
+                throw new ApiException(404, 'notice_not_found', 'Run a single-domain check to retrieve a current claims notice.');
+            }
+        }
+        return $this->render($response->withHeader('Cache-Control', 'private, no-store')->withHeader('X-Robots-Tag', 'noindex'), 'tmch.twig', [
+            'title' => 'Trademark Claims', 'tmch_notice' => $notice, 'domain_name' => $name, 'check_id' => $id,
         ]);
     }
 
@@ -1106,6 +1137,7 @@ final class PanelController
             'cart_domain' => $cartListing !== null ? $cartName : null,
             'cart_years' => $cart[$cartName] ?? null,
             'storefront_enabled' => $retail && $domain === null && Storefront::enabled($this->pdo),
+            'tmch_enabled' => !$retail && $domain === null && (bool) $this->pdo->query('SELECT 1 FROM registry_tlds WHERE enabled = 1 AND use_tmch = 1 LIMIT 1')->fetchColumn(),
         ];
         if ($domain !== null) {
             $allOps = $batch === null ? $ops : Domains::operations($this->pdo, $actor, null, $domain);
@@ -1245,6 +1277,13 @@ final class PanelController
                 if (in_array($available, [true, 1, '1', 'true'], true)) { $row['status'] = 'Available'; }
                 elseif (in_array($available, [false, 0, '0', 'false'], true)) { $row['status'] = 'Unavailable'; }
                 $row['reason'] = is_string($domain['reason'] ?? null) ? $domain['reason'] : '';
+                if (isset($domain['tmch_notice'])) {
+                    $row['tmch_url'] = '/tmch?check=' . rawurlencode($id);
+                } elseif (isset($domain['tmch_error'])) {
+                    $row['reason'] = $domain['tmch_error'];
+                } elseif (!empty($domain['tmch_required'])) {
+                    $row['reason'] = 'Run a single-domain check to read the trademark claims notice.';
+                }
                 break;
             }
         }
@@ -1331,7 +1370,7 @@ final class PanelController
         $id = $registry['id'];
         $sql = match ($view) {
             'edit' => 'SELECT rr.reseller_id, u.username, rr.enabled FROM reseller_registries rr JOIN resellers u ON u.id = rr.reseller_id WHERE rr.registry_id = ? ORDER BY u.username',
-            'tlds' => 'SELECT tld, enabled, signup_public FROM registry_tlds WHERE registry_id = ? ORDER BY tld',
+            'tlds' => 'SELECT tld, enabled, signup_public, use_tmch FROM registry_tlds WHERE registry_id = ? ORDER BY tld',
             'permissions' => 'SELECT rt.reseller_id, u.username, rt.tld, rt.enabled FROM reseller_tlds rt JOIN resellers u ON u.id = rt.reseller_id WHERE rt.registry_id = ? ORDER BY u.username, rt.tld',
         };
         $data = ['title' => match ($view) { 'edit' => 'Manage registry: ', 'tlds' => 'TLDs: ', 'permissions' => 'TLD permissions: ' } . $registry['name'],

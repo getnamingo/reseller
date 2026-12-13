@@ -23,6 +23,13 @@
 {% else %}<select class="form-select" name="years">{% for i in 1..10 %}<option>{{ i }}</option>{% endfor %}</select>{% endif %}
 </label></div></div>
 {% if cart_domain %}<a class="d-inline-block mt-2" href="/cart">Back to cart</a>{% endif %}
+{% if tmch_enabled %}
+<details class="mt-3"><summary>Trademark Claims acceptance</summary>
+  <p class="form-hint">Run a single-domain check. If it returns a <a href="/tmch">Trademark Claims</a> notice, record the registrant's acceptance and register that domain on its own.</p>
+  <label class="form-label">Claims check reference<input class="form-control" name="tmch_check" maxlength="36"></label>
+  <label class="form-label">When the registrant accepted (UTC)<input class="form-control" name="acceptedDate" placeholder="2026-12-13T12:00:00Z"></label>
+</details>
+{% endif %}
 <h3 class="mt-4">{{ labels.contact_names }}</h3><div class="row g-3">{% for field, label in {'registrant':'Registrant (owner)', 'admin':'Administrative contact', 'tech':'Technical contact', 'billing':'Billing contact'} %}<div class="col-md-6"><label class="form-label">{{ label }}<input class="form-control" name="{{ field }}" placeholder="{{ labels.registry_contact_name }} (optional)"></label></div>{% endfor %}</div><div class="form-hint">{{ labels.registration_contacts_hint }} Registry policy determines which roles are required. Each domain receives an automatically generated authorization code.</div>
 {% if registrar_nameservers %}
 <div class="card card-body mt-4">

@@ -116,9 +116,8 @@ final class EppWorker
                 if ($parentRow !== false) { $request['params'] = array_replace(Ownership::params($parentRow), $request['params']); }
             }
             CommandCatalog::validateParams($job['command'], $request['params'], $profile);
-            if ($validationId === null) {
-                Access::domains($pdo, $job['registry_id'], $job['reseller_id'], $job['command'], $request['params']);
-            }
+            $tmch = $validationId === null
+                ? Access::domains($pdo, $job['registry_id'], $job['reseller_id'], $job['command'], $request['params']) : [];
             Ownership::authorize($pdo, $job['registry_id'], $job['reseller_id'], $job['command'],
                 $request['params'], $profile, $jobId, false, $validationId !== null);
 
@@ -128,7 +127,7 @@ final class EppWorker
                 return ['ok' => true, 'status' => 'unchanged', 'job_uuid' => $jobId];
             }
             $connectionStarted = true;
-            $raw = self::withConnection($profile, $config, static function ($epp) use ($pdo, $job, $request, $config, &$commandAttempted) {
+            $raw = self::withConnection($profile, $config, static function ($epp) use ($pdo, $job, $request, $config, $tmch, &$commandAttempted) {
                 if (isset($request['validation_id'])) {
                     return ValidationEpp::execute($pdo, $epp, $config['login']['clID'], $job, $request, $commandAttempted);
                 }
@@ -137,9 +136,23 @@ final class EppWorker
                     DomainRenewals::confirmDispatchExpiry($pdo, $job, $name, $request['renewal_expiry'], $epp->domainInfo(['domainname' => $name]));
                 }
                 $method = CommandCatalog::method($job['command']);
+                $params = $request['params'];
+                if (in_array(true, $tmch, true)) {
+                    if ($job['command'] === 'domain.check') {
+                        $commandAttempted = true;
+                        return Tmch::check($epp, $params, $tmch);
+                    }
+                    if (in_array($job['command'], ['domain.create', 'domain.create_dnssec'], true)) {
+                        $notice = Tmch::createNotice($pdo, $epp, $job, $params);
+                        if ($notice !== []) {
+                            $method = 'domainCreateClaims';
+                            $params = array_replace($params, $notice);
+                        }
+                    }
+                }
                 $commandAttempted = true;
-                return $job['command'] === 'domain.restore_report' ? Rgp::report($epp, $request['params'])
-                    : ($method === 'hello' ? $epp->hello() : $epp->{$method}($request['params']));
+                return $job['command'] === 'domain.restore_report' ? Rgp::report($epp, $params)
+                    : ($method === 'hello' ? $epp->hello() : $epp->{$method}($params));
             });
             $result = Util::normalize($raw);
             if (!is_array($result)) {

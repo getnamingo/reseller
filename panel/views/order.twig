@@ -11,6 +11,19 @@
       <p>This quote expired. <a href="{{ retry_url }}">Get a fresh quote</a>.</p>
     {% elseif availability == 'unavailable' %}
       <p>The registry did not confirm availability. <a href="{{ retry_url }}">Choose a domain or try another check</a>.</p>
+    {% elseif availability == 'claims_unavailable' %}
+      <p>A current trademark claims notice was unavailable. <a href="{{ retry_url }}">Try another check</a>.</p>
+    {% elseif availability == 'claims_dnssec' %}
+      <p>This registration requires a trademark claims notice. <a href="{{ retry_url }}">Start a new order</a> and add DS records after registration.</p>
+    {% elseif availability == 'claims' and checkout_enabled %}
+      {% include 'partials/tmch_notice.twig' %}
+      <form method="post">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="form-check"><input class="form-check-input" type="checkbox" name="accepted" value="yes" required>
+          <span class="form-check-label">I have read and understood this notice. To the best of my knowledge, registering and using this domain will not infringe the listed trademark rights.</span>
+        </label>
+        <button class="btn btn-primary" name="action" value="accept_claims">Accept notice and continue</button>
+      </form>
     {% elseif checkout_enabled %}
       <form class="btn-list" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
         {% set pay_by_card = stripe_enabled and price != '0.0000' %}

@@ -810,3 +810,28 @@ tracks the same email challenges for opted-in ccTLDs. Existing gTLD
 suspension and restoration rules continue to apply to their own scope.
 ccTLDs use email verification and reminders. Review each registry's
 requirements for additional checks, deadlines, and enforcement.
+
+### Trademark Claims
+
+For a registry in its Trademark Claims phase, set `TMCH_USERNAME` and
+`TMCH_PASSWORD` for the API worker. Set `TMCH_TEST=1` for the CNIS test service.
+Include `urn:ietf:params:xml:ns:launch-1.0` in the registry's configured EPP login
+extensions, alongside its other extensions. In **Registries → TLDs**, choose
+**Enable TMCH Claims** for each applicable suffix. Disable it when the
+registry's Claims phase ends.
+
+ONE checks available names in those suffixes for a trademark match. If the
+registry returns a lookup key, a single-domain check retrieves the XML notice
+from CNIS. Registrar checkout shows the notice and records the customer's
+acceptance before payment. ONE sends the notice ID and expiry supplied by
+CNIS, together with the recorded UTC acceptance date.
+
+For a delegated registration, run a single-domain availability check, open its
+Trademark Claims notice, and present it to the registrant. Enter the check
+reference and actual UTC acceptance time under **Trademark Claims acceptance**
+when creating the domain. Bulk checks can indicate a match. Run a separate
+single-domain check to retrieve its notice. `/tmch` explains the process.
+
+Tembo's Claims create command does not include DNSSEC records. For a matched
+name, add DS records after registration. Verify the registry's launch extension,
+CNIS credentials and notice display in OT&E before enabling production Claims.
