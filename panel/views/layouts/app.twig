@@ -15,15 +15,14 @@
           <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation">
             <span class="navbar-toggler-icon"></span>
           </button>
-          <h1 class="navbar-brand d-none-navbar-horizontal pe-0 pe-md-3 flex-fill flex-md-grow-0 justify-content-center justify-content-md-start">
-            <a class="navbar-brand" href="/">
-              Namingo · {{ labels.panel }}
-            </a>
-          </h1>
+          <a class="navbar-brand gap-2 ms-auto ms-md-0 me-md-auto" href="/">
+            {% include 'partials/logo.twig' %}
+            <span class="text-secondary small fw-normal d-none d-sm-inline">{{ labels.panel }}</span>
+          </a>
           <div class="navbar-nav flex-row align-items-center ms-auto order-md-last gap-2">
             <div class="nav-item dropdown">
               <a href="#" class="nav-link d-flex lh-1 text-reset p-0" data-bs-toggle="dropdown" aria-label="Open user menu">
-                <span class="avatar bg-primary-lt">{{ user.username|slice(0, 2)|upper }}</span>
+                <span class="avatar bg-{{ user.role == 0 ? 'primary' : 'green' }}-lt">{{ user.username|slice(0, 2)|upper }}</span>
               </a>
               <div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
                 <div class="dropdown-item-text lh-sm">
@@ -39,7 +38,7 @@
           </div>
         </div>
       </header>
-      <div class="navbar-expand-md">
+      <div class="navbar-expand-md d-print-none">
         <div class="collapse navbar-collapse" id="navbar-menu">
           <div class="navbar navbar-light">
             <div class="container-xl">
@@ -56,7 +55,7 @@
                     </span>
                   </a>
                 </li>
-                <li class="nav-item dropdown{% if menu_page in ['domains', 'checks', 'transfers'] %} active{% endif %}">
+                <li class="nav-item dropdown{% if menu_page in ['domains', 'checks', 'transfers', 'orders'] %} active{% endif %}">
                   <a class="nav-link dropdown-toggle" href="#" data-bs-toggle="dropdown" data-bs-auto-close="outside" role="button" aria-expanded="false">
                     <span class="nav-link-icon d-md-none d-lg-inline-block">
                       <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0" /><path d="M3.6 9h16.8" /><path d="M3.6 15h16.8" /><path d="M11.5 3a17 17 0 0 0 0 18" /><path d="M12.5 3a17 17 0 0 1 0 18" /></svg>
@@ -143,7 +142,7 @@
                     {% endif %}
                   </div>
                 </li>
-                <li class="nav-item dropdown{% if menu_page in ['jobs', 'resellers', 'registries', 'ownership'] %} active{% endif %}">
+                <li class="nav-item dropdown{% if menu_page in ['jobs', 'resellers', 'registries', 'ownership', 'mosapi'] %} active{% endif %}">
                   <a class="nav-link dropdown-toggle" href="#" data-bs-toggle="dropdown" data-bs-auto-close="outside" role="button" aria-expanded="false">
                     <span class="nav-link-icon d-md-none d-lg-inline-block"><svg xmlns="http://www.w3.org/2000/svg" class="icon" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"></path><path d="M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065z"></path> <path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"></path></svg>
                     </span>
@@ -191,13 +190,58 @@
       </div>
 {% endif %}
 <main class="page-wrapper">
+  {% if user %}
+  <div class="page-header">
+    <div class="container-xl">
+      <div class="row g-2 align-items-center">
+        <div class="col">
+          {% if request_path|default('/') == '/' %}
+          <div class="page-pretitle">{{ labels.panel }}</div>
+          {% else %}
+          {% set breadcrumb_admin = route_parts[0] == 'admin' %}
+          {% set parents = {domains: 'Domains', contacts: 'Contacts', checks: 'Check Domain', jobs: labels.jobs,
+            registries: 'Registries', resellers: labels.accounts, invoices: 'Invoices', orders: 'Domain orders',
+            support: 'Support', account: labels.account} %}
+          <nav aria-label="Breadcrumb" class="mb-1 d-print-none">
+            <ol class="breadcrumb breadcrumb-muted breadcrumb-arrows">
+              <li class="breadcrumb-item"><a href="/">Dashboard</a></li>
+              {% if breadcrumb_admin %}<li class="breadcrumb-item">{{ labels.administration }}</li>{% endif %}
+              {% if route_parts|length > (breadcrumb_admin ? 2 : 1) and parents[menu_page] is defined %}
+              <li class="breadcrumb-item"><a href="{{ breadcrumb_admin ? '/admin' : '' }}/{{ menu_page }}">{{ parents[menu_page] }}</a></li>
+              {% endif %}
+              <li class="breadcrumb-item active text-break" aria-current="page">{{ title }}</li>
+            </ol>
+          </nav>
+          {% endif %}
+          <h1 class="page-title text-break">{{ title }}</h1>
+        </div>
+        <div class="col-auto ms-auto d-print-none">
+          <div class="btn-list">{% block page_actions %}{% endblock %}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
   <div class="page-body"><div class="{{ (user or wide_content) ? 'container-xl' : 'container-tight py-5' }}">
     {% if flash %}<div class="alert alert-success" role="status">{{ flash }}</div>{% endif %}
     {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
-    {% if user %}<div class="page-header mb-4"><div class="row align-items-center g-2"><div class="col"><div class="page-pretitle">{{ section ? labels.administration : labels.panel }}</div><h1 class="page-title">{{ title }}</h1></div><div class="col-auto ms-auto d-print-none">{% block page_actions %}{% endblock %}</div></div></div>{% endif %}
     {% block content %}{% endblock %}
   </div></div>
-  <footer class="footer footer-transparent"><div class="container-xl text-center text-secondary">Namingo · {{ labels.panel }} <span class="ms-2"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a>{% if registration_lookup_enabled %} · <a href="/whois">Domain lookup</a>{% endif %}{% if registrant_contact_enabled %} · <a href="/contact">Contact registrant</a>{% endif %}</span></div></footer>
+  <footer class="footer footer-transparent d-print-none">
+    <div class="container-xl">
+      <div class="row text-center align-items-center flex-row-reverse">
+        <div class="col-lg-auto ms-lg-auto">
+          <ul class="list-inline list-inline-dots mb-0">
+            <li class="list-inline-item"><a href="/terms" class="link-secondary">Terms</a></li>
+            <li class="list-inline-item"><a href="/privacy" class="link-secondary">Privacy</a></li>
+            {% if registration_lookup_enabled %}<li class="list-inline-item"><a href="/whois" class="link-secondary">Domain lookup</a></li>{% endif %}
+            {% if registrant_contact_enabled %}<li class="list-inline-item"><a href="/contact" class="link-secondary">Contact registrant</a></li>{% endif %}
+          </ul>
+        </div>
+        <div class="col-12 col-lg-auto mt-3 mt-lg-0 text-secondary">Namingo · {{ labels.panel }}</div>
+      </div>
+    </div>
+  </footer>
 </main>
 </div>
 {% include 'partials/js.twig' %}
