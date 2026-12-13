@@ -37,6 +37,7 @@
     {% if stripe_enabled and checkout_enabled %}<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-primary" name="action" value="stripe">Continue to Stripe Checkout</button></form>{% endif %}
   {% elseif status == 'succeeded' %}
     <p><a href="{{ domain_url }}">{{ {'create': 'Domain registered', 'renew': 'Domain renewed', 'transfer-request': 'Domain transferred'}[action] }}</a>.</p>
+    {% if dns_warning %}<div class="alert alert-warning" role="alert"><div>{{ dns_warning }} <a class="alert-link" href="/dns">Manage DNS</a></div></div>{% endif %}
     {% if document %}<p><a href="/invoices/{{ document.id }}">View {{ document.document_type }}</a></p>{% endif %}
   {% elseif status == 'rejected' %}
     <p>This order failed.</p>

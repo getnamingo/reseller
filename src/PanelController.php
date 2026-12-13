@@ -654,6 +654,7 @@ final class PanelController
             'enough_wallet' => Util::compareMoney($this->user['available_balance'], $price) >= 0,
             'stripe_enabled' => StripeGateway::enabled(), 'payment' => $payment,
             'checkout_enabled' => Domains::checkoutEnabled($this->user),
+            'dns_warning' => $order['data']['dns_warning'] ?? null,
             'job_id' => $lastStep['job_uuid'], 'message' => $lastStep['message'] ?? '', 'tax' => $tax, 'document' => $document,
         ]);
     }
