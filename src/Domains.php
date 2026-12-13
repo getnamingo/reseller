@@ -488,6 +488,19 @@ final class Domains
                     continue;
                 }
                 if ($job['status'] !== 'succeeded') { break; }
+                if (isset($step['dns'])) {
+                    // Registration is settled. Never retry an EPP write because DNS failed.
+                    try {
+                        if ($step['dns']['provider'] !== Config::get('DNS_PROVIDER')
+                            || $step['dns']['servers'] !== DomainParams::registrarNameservers()) {
+                            throw new \RuntimeException('DNS settings changed during registration.');
+                        }
+                        DnsZones::change($pdo, $row['reseller_id'], $row['registry_id'], $row['domainname'], ['action' => 'create']);
+                        $step['message'] = trim($step['message'] . ' DNS zone ready.');
+                    } catch (\Throwable) {
+                        $row['data']['dns_warning'] = 'Automatic DNS setup could not be confirmed. Check the zone before retrying creation.';
+                    }
+                }
             } catch (ApiException $e) {
                 $step['message'] = $e->errorCode . ': ' . $e->getMessage();
                 if ($step['job_uuid'] === null && $step['command'] === 'host.create' && isset($step['check']) && $e->errorCode === 'object_busy') {
@@ -692,6 +705,7 @@ final class Domains
     public static function publicOperations(array $operations): array
     {
         return array_map(fn ($row) => ['id' => $row['id'], 'name' => $row['domainname'], 'status' => $row['status'],
+            'dns_warning' => $row['data']['dns_warning'] ?? null,
             'message' => $row['data']['message'], 'steps' => array_map(fn ($s) => [
                 'command' => $s['command'], 'status' => $s['status'], 'job_uuid' => $s['job_uuid'],
                 'message' => $s['message'] ?? '', 'epp_code' => $s['epp_code'] ?? null], $row['data']['steps'])], $operations);

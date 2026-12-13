@@ -82,7 +82,7 @@ final class DomainParams
 
     public static function registrarNameservers(): array
     {
-        if (Config::get('PLATFORM_MODE') !== 'registrar') {
+        if (Config::get('PLATFORM_MODE') !== 'registrar' && !DnsZones::enabled()) {
             return [];
         }
         try {
@@ -94,7 +94,7 @@ final class DomainParams
 
     public static function selectedRegistrarNameservers(array $input): array
     {
-        if (Config::get('PLATFORM_MODE') !== 'registrar') {
+        if (Config::get('PLATFORM_MODE') !== 'registrar' && !DnsZones::enabled()) {
             return [];
         }
         $mode = $input['nameserver_mode'] ?? 'custom';
@@ -239,7 +239,11 @@ final class DomainParams
         elseif ($action === 'transfer') { $command = 'domain.transfer'; }
         else { throw new ApiException(422, 'invalid_action', 'Choose a domain action.'); }
         $params['domainname'] = $name; // Native fields cannot retarget an existing-domain operation.
-        $steps[] = self::step($command, $params);
+        $step = self::step($command, $params);
+        if ($action === 'create' && $registrarNameservers !== [] && DnsZones::enabled()) {
+            $step['dns'] = ['provider' => Config::get('DNS_PROVIDER'), 'servers' => $registrarNameservers];
+        }
+        $steps[] = $step;
         if (!in_array($action, ['delete', 'sync'], true)) { $steps[] = self::step('domain.info', ['domainname' => $name]); }
         foreach ($steps as $step) { CommandCatalog::validateParams($step['command'], $step['params'], $profile); }
         return $steps;

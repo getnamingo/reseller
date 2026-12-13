@@ -188,10 +188,14 @@ try {
     check(str_contains($adminList,'Operation results') && str_contains($adminList,'<th>Registry</th>') && str_contains($adminList,'<th>Reseller</th>'),'Admin list retains results, registry and reseller columns');
     check(str_contains($adminList,'2026-01-01') && str_contains($adminList,'2028-01-01') && str_contains($adminList,'clientTransferProhibited'),'Admin list shares cached dates and statuses');
 
+    $_ENV['DNS_PROVIDER'] = '';
     $_ENV['DNS_NAMESERVERS'] = 'ns1.terbora.net,ns2.terbora.net';
     $_ENV['PLATFORM_MODE'] = 'reseller';
     check(!str_contains((string)request('/admin/domains')->getBody(), 'name="nameserver_mode"'),
-        'Reseller administration retains manual nameservers');
+        'Reseller administration retains manual nameservers without hosting');
+    $_ENV['DNS_PROVIDER'] = 'Bind';
+    check(str_contains((string)request('/admin/domains')->getBody(), 'create your DNS zone after registration'),
+        'Hosted reseller registration offers automatic DNS');
     $_ENV['PLATFORM_MODE'] = 'registrar';
     foreach (['/domains', '/admin/domains'] as $path) {
         $form = (string)request($path)->getBody();
@@ -211,6 +215,8 @@ try {
         check(count($ops) === ($batch === $defaults['key'] ? 2 : 1), 'Registration keeps each submitted domain');
         foreach ($ops as $op) {
             $steps = array_column($op['data']['steps'], 'params', 'command');
+            $createStep = array_column($op['data']['steps'], null, 'command')['domain.create'];
+            check(isset($createStep['dns']) === ($batch === $defaults['key']), 'Only defaults request DNS provisioning');
             check($steps['domain.create']['nss'] === $expected, 'Registration plan uses the selected nameservers');
             check($steps['host.create']['ipaddress'] === ($batch === $custom['key'] ? '192.0.2.10' : ''),
                 'Only custom nameservers use submitted glue');
@@ -219,7 +225,7 @@ try {
     $_ENV['DNS_NAMESERVERS'] = '';
     check(!str_contains((string)request('/admin/domains')->getBody(), 'name="nameserver_mode"'),
         'Unconfigured defaults leave registrar administration on the manual fields');
-    unset($_ENV['PLATFORM_MODE'], $_ENV['DNS_NAMESERVERS']);
+    unset($_ENV['PLATFORM_MODE'], $_ENV['DNS_NAMESERVERS'], $_ENV['DNS_PROVIDER']);
     $pdo->prepare("INSERT INTO object_ownership (registry_id,object_type,object_name,reseller_id,active) VALUES (?,'domain','unsynced.com',?,1)")->execute([$registry,$a]);
     $unsynced=array_values(array_filter(Domains::listing($pdo,$actor,1)['rows'],fn($r)=>$r['object_name']==='unsynced.com'))[0];
     check($unsynced['registered_at']===null && $unsynced['expires_at']===null && $unsynced['registry_statuses']===[],'Unsynced domains have no invented dates or registry statuses');

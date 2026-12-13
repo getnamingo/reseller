@@ -654,6 +654,7 @@ final class PanelController
             'enough_wallet' => Util::compareMoney($this->user['available_balance'], $price) >= 0,
             'stripe_enabled' => StripeGateway::enabled(), 'payment' => $payment,
             'checkout_enabled' => Domains::checkoutEnabled($this->user),
+            'dns_warning' => $order['data']['dns_warning'] ?? null,
             'job_id' => $lastStep['job_uuid'], 'message' => $lastStep['message'] ?? '', 'tax' => $tax, 'document' => $document,
         ]);
     }
@@ -1134,6 +1135,7 @@ final class PanelController
             'version' => $version, 'batch' => $batch, 'page' => $this->page($request),
             'resellers' => $admin ? PanelData::rows($this->pdo, 'SELECT id, username FROM resellers ORDER BY username') : [],
             'retail_checkout' => $retail, 'purchase_invoicing' => $retail && Invoices::enabled(),
+            'auto_dns' => DnsZones::enabled(),
             'registrar_nameservers' => $domain === null ? DomainParams::registrarNameservers() : [],
             'registry_fields' => DomainParams::REGISTRATION_FIELDS,
             'registration_form_open' => $cartListing !== null || ($retail && array_key_exists('register', $request->getQueryParams())),
