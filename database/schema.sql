@@ -713,3 +713,14 @@ INSERT IGNORE INTO schema_migrations (version) VALUES ('022_registrant_verificat
 ALTER TABLE registry_tlds ADD COLUMN IF NOT EXISTS use_tmch TINYINT(1) NOT NULL DEFAULT 0;
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('023_tmch_claims');
+
+CREATE TABLE IF NOT EXISTS mosapi_sessions (
+    iana_id VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+    config_hash BINARY(32) NOT NULL,
+    cookie_nonce BINARY(24) NULL,
+    cookie_cipher BLOB NULL,
+    expires_at BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    next_login_at BIGINT UNSIGNED NOT NULL
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('024_mosapi_sessions');

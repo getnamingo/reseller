@@ -838,8 +838,9 @@ CNIS credentials and notice display in OT&E before enabling production Claims.
 
 ### ICANN MoSAPI Monitor
 
-In registrar mode, set the following in the panel's `.env` file and open
-**System → MoSAPI Monitor**. The page is available to administrators.
+Apply migration `024_mosapi_sessions`. In registrar mode, set the following in
+the panel's `.env` file and open **System → MoSAPI Monitor**. The page is
+available to administrators.
 
 ```dotenv
 MOSAPI_ENABLED=1
@@ -862,3 +863,9 @@ Reports are cached in the administrator's session for `MOSAPI_CACHE_TTL` seconds
 (0 disables caching). **Refresh now** fetches a fresh report. Set
 `MOSAPI_SHOW_DOMAINS=1` to include the domains returned with METRICA reports.
 The monitor reports ICANN data when the page is opened or refreshed.
+Panel workers connected to the same ONE database share an encrypted ICANN
+session and coordinate login attempts per registrar ID. Refreshing a report
+reuses the upstream session until ICANN expires or rejects it.
+
+Run `php tests/mosapi.php` with PDO SQLite enabled to exercise report refreshes,
+shared sessions, and login rate limiting with mocked ICANN responses.

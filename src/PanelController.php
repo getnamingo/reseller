@@ -265,7 +265,7 @@ final class PanelController
                 if ($path === '/admin/mosapi') {
                     $response = $response->withHeader('Cache-Control', 'private, no-store');
                     return $this->render($response, 'mosapi.twig', ['title' => 'ICANN MoSAPI Monitor',
-                        'monitor' => (new MosapiMonitor())->data($method === 'POST')]);
+                        'monitor' => (new MosapiMonitor($this->pdo))->data($method === 'POST')]);
                 }
                 if ($path === '/admin/tlds' && $method === 'GET') {
                     return $this->redirect($response, '/admin/registries');
