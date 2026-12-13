@@ -84,7 +84,7 @@ final class EppWorker
             $config = self::validateRegistryConfig($profile, $config);
             if (isset($request['renewal_expiry'])) {
                 DomainRenewals::requireAutomaticTarget($pdo, $job['reseller_id'], $job['registry_id'],
-                    $request['params']['domainname'], $request['renewal_expiry']);
+                    $request['params']['domainname'], $request['renewal_expiry'], $request['params']['premium_quote'] ?? null);
             }
 
             $lockName = 'epp:' . substr(hash('sha256', $job['registry_id']), 0, 48);
@@ -116,8 +116,19 @@ final class EppWorker
                 if ($parentRow !== false) { $request['params'] = array_replace(Ownership::params($parentRow), $request['params']); }
             }
             CommandCatalog::validateParams($job['command'], $request['params'], $profile);
+            $fees = [];
             $tmch = $validationId === null
-                ? Access::domains($pdo, $job['registry_id'], $job['reseller_id'], $job['command'], $request['params']) : [];
+                ? Access::domains($pdo, $job['registry_id'], $job['reseller_id'], $job['command'], $request['params'], $fees) : [];
+            $priced = (CommandCatalog::requiresPrice($job['command']) || $job['command'] === 'domain.create_dnssec')
+                && ($job['command'] !== 'domain.transfer' || $request['params']['op'] === 'request');
+            if (!$priced && $job['command'] !== 'domain.check') { $fees = []; }
+            if ($priced && isset($request['params']['premium_quote']) && !$fees) {
+                throw new ApiException(409, 'price_changed', 'Premium pricing settings changed.');
+            }
+            foreach ($fees as $settings) {
+                if ($profile !== 'generic') { throw new ApiException(422, 'unsupported_fee_profile', 'Premiums require generic EPP.'); }
+                Premium::login($config, $settings);
+            }
             Ownership::authorize($pdo, $job['registry_id'], $job['reseller_id'], $job['command'],
                 $request['params'], $profile, $jobId, false, $validationId !== null);
 
@@ -127,16 +138,21 @@ final class EppWorker
                 return ['ok' => true, 'status' => 'unchanged', 'job_uuid' => $jobId];
             }
             $connectionStarted = true;
-            $raw = self::withConnection($profile, $config, static function ($epp) use ($pdo, $job, $request, $config, $tmch, &$commandAttempted) {
+            $raw = self::withConnection($profile, $config, static function ($epp) use ($pdo, $job, $request, $config, $tmch, $fees, &$commandAttempted) {
                 if (isset($request['validation_id'])) {
                     return ValidationEpp::execute($pdo, $epp, $config['login']['clID'], $job, $request, $commandAttempted);
                 }
                 if (isset($request['renewal_expiry'])) {
                     $name = $request['params']['domainname'];
-                    DomainRenewals::confirmDispatchExpiry($pdo, $job, $name, $request['renewal_expiry'], $epp->domainInfo(['domainname' => $name]));
+                    DomainRenewals::confirmDispatchExpiry($pdo, $job, $name, $request['renewal_expiry'], $epp->domainInfo(['domainname' => $name]), $request['params']['premium_quote'] ?? null);
                 }
                 $method = CommandCatalog::method($job['command']);
                 $params = $request['params'];
+                if ($fees && $job['command'] === 'domain.check') {
+                    $result = Premium::check($pdo, $epp, $fees, $job['registry_id'], $job['reseller_id'], $job['currency'], $params);
+                    return ($params['fee_operation'] ?? 'create') === 'create' && in_array(true, $tmch, true)
+                        ? Tmch::claims($epp, $result, $tmch) : $result;
+                }
                 if (in_array(true, $tmch, true)) {
                     if ($job['command'] === 'domain.check') {
                         $commandAttempted = true;
@@ -149,6 +165,9 @@ final class EppWorker
                             $params = array_replace($params, $notice);
                         }
                     }
+                }
+                if ($fees) {
+                    $params = Premium::dispatch($epp, reset($fees), $job, $params);
                 }
                 $commandAttempted = true;
                 return $job['command'] === 'domain.restore_report' ? Rgp::report($epp, $params)

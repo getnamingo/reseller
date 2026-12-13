@@ -16,13 +16,14 @@
     <div class="vstack gap-2 mt-4" data-search-results>
       {% for name, row in results %}
         {% set listing = row.listing %}
-        <article class="card card-sm storefront-result{% if row.status == 'available' %} border-success{% endif %}" data-domain-result="{{ name }}" data-status="{{ row.status }}">
+        <article class="card card-sm storefront-result{% if row.status == 'available' %} border-success{% endif %}" data-domain-result="{{ name }}"{% if listing.has_premiums %} data-fee-check{% endif %} data-status="{{ row.status }}">
           <form method="post" action="/cart" class="card-body">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <input type="hidden" name="domain" value="{{ name }}">
             <div class="row g-3 align-items-center">
               <div class="col-12 col-lg storefront-domain">
                 <h2 class="h3 mb-1">{{ name }}</h2>
+                {% if listing.premium %}<span class="badge bg-yellow-lt">Premium</span>{% endif %}
                 <span class="badge {{ row.status == 'available' ? 'bg-green-lt' : (row.status == 'pending' ? 'bg-blue-lt' : 'bg-secondary-lt') }}" data-availability role="status">
                   {{ {'available':'Available', 'pending':'Checking availability', 'unavailable':'Unavailable', 'unsupported':'Extension unavailable', 'unpriced':'Price unavailable', 'unknown':'Could not confirm availability'}[row.status] }}
                 </span>

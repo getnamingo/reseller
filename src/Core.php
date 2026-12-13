@@ -660,6 +660,9 @@ final class CommandCatalog
                 throw new ApiException(422, 'missing_parameter', "Missing required base parameter: {$key}", ['parameter' => $key]);
             }
         }
+        if (array_key_exists('feeAmount', $params) || array_key_exists('feeVersion', $params)) {
+            throw new ApiException(422, 'reserved_fee_fields', 'Use a premium_quote from domain.check.');
+        }
         self::validateNode($params, 0);
         if ($command === 'domain.restore_report') { Rgp::validate($params); }
         if ($profile !== null) { ProfileParams::validate(self::normalizeProfile($profile), $command, $params); }
@@ -965,7 +968,7 @@ final class Ledger
             $jobId = Util::uuid();
             $parentJob = Ownership::authorize($pdo, $registryId, $resellerId, $command, $params, $profile, $jobId, true, $validationId !== null);
             if (isset($request['renewal_expiry'])) {
-                DomainRenewals::requireAutomaticTarget($pdo, $resellerId, $registryId, $params['domainname'], $request['renewal_expiry']);
+                DomainRenewals::requireAutomaticTarget($pdo, $resellerId, $registryId, $params['domainname'], $request['renewal_expiry'], $params['premium_quote'] ?? null);
             }
             $effective = $params;
             if ($parentJob !== null && $command === 'domain.transfer') {
@@ -1332,6 +1335,13 @@ final class Ledger
         $price = $stmt->fetch();
         if ($price === false) {
             throw new ApiException(409, 'price_not_configured', 'No price is configured for this operation and term.');
+        }
+        if (isset($params['premium_quote'])) {
+            if (!Premium::settings($pdo, $registryId, $name)) {
+                throw new ApiException(409, 'price_changed', 'Premium pricing is no longer enabled.');
+            }
+            $price['amount'] = Premium::accepted($params['premium_quote'], $registryId, $resellerId, $name,
+                substr($command, 7), $period, $price['currency']);
         }
         return [$price['amount'], $price['currency']];
     }

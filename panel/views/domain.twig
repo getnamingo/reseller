@@ -73,7 +73,14 @@
     <option value="0"{% if domain.auto_renew_override is not null and domain.auto_renew_override == 0 %} selected{% endif %}>Off for this domain</option>
   </select>
   <div class="form-hint">Namingo uses available wallet credit for automatic renewals.</div>
+  {% if premium_enabled %}<div class="form-hint">Save to check and approve premium renewal pricing. Automatic renewal pauses until you approve any new premium price.</div>{% endif %}
   <button class="btn mt-3">Save automatic renewal</button>
+</form>
+{% elseif premium_enabled and domain.auto_renew_domains and not section and user.role == 1 %}
+<form method="post" action="{{ url }}" class="mt-3">
+  {{ form.hidden(csrf, key, 'auto-renew') }}<input type="hidden" name="auto_renew" value="default">
+  <button class="btn">Review automatic renewal price</button>
+  <div class="form-hint">The account setting controls automatic renewal. Changes to premium prices require approval.</div>
 </form>
 {% endif %}
 </div></div></div>

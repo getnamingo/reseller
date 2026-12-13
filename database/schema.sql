@@ -724,3 +724,11 @@ CREATE TABLE IF NOT EXISTS mosapi_sessions (
 ) ENGINE=InnoDB;
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('024_mosapi_sessions');
+
+ALTER TABLE registry_tlds
+    ADD COLUMN IF NOT EXISTS has_premiums TINYINT(1) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS fee_version ENUM('1.0','0.9') NOT NULL DEFAULT '1.0',
+    ADD COLUMN IF NOT EXISTS premium_markup DECIMAL(6,2) UNSIGNED NOT NULL DEFAULT 0;
+ALTER TABLE public_domain_checks ADD COLUMN IF NOT EXISTS premium_json TEXT NULL;
+ALTER TABLE object_ownership ADD COLUMN IF NOT EXISTS approved_renewal VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NULL;
+INSERT IGNORE INTO schema_migrations (version) VALUES ('025_premium_domains');

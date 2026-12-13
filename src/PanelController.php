@@ -97,6 +97,16 @@ final class PanelController
                 PanelSession::csrf($input['csrf'] ?? null, $request->getHeaderLine('Origin'));
             }
             $this->user = PanelSession::user($this->pdo);
+            unset($input['_approved']);
+            if ($method === 'POST' && isset($input['confirm_premium']) && $this->user) {
+                $pending = $_SESSION['premium'] ?? null;
+                if (!$pending || $pending['id'] !== $input['confirm_premium'] || $pending['path'] !== $path
+                    || $pending['user'] !== $this->user['id'] || $pending['expires'] < time()) {
+                    throw new ApiException(409, 'quote_expired', 'Request a fresh premium price.');
+                }
+                [$nonce, $cipher] = $pending['request'];
+                $input = json_decode(Crypto::decrypt($nonce, $cipher, 'premium:' . $pending['id']), true, 32, JSON_THROW_ON_ERROR);
+            }
             if ($path === '/validation') {
                 return $this->registrationValidation($request, $response, $input, $ip);
             }
@@ -277,7 +287,7 @@ final class PanelController
                     if ($method === 'POST') {
                         $allowed = match ($view) {
                             'edit' => ['registry.save', 'registry.status', 'registry.public', 'registry.access'],
-                            'tlds' => ['tld.save', 'tld.delete', 'tld.public', 'tld.tmch'],
+                            'tlds' => ['tld.save', 'tld.delete', 'tld.public', 'tld.tmch', 'tld.premiums'],
                             'permissions' => ['tld.access', 'tld.unassign'],
                         };
                         $action = $input['action'] ?? '';
@@ -374,6 +384,10 @@ final class PanelController
                     $params['statements'] = [$input['statement1'] ?? '', $input['statement2'] ?? ''];
                     Rgp::validate($params);
                 }
+                if ($command === 'domain.restore') {
+                    $premium = Premium::prepare($this->pdo, $input['registry_id'], $this->user['id'], $command, $params);
+                    Premium::confirm($premium ? [$params['domainname'] => $premium] : [], $input);
+                }
                 $job = $this->api->lifecycle($_SESSION['api_token'], $input['registry_id'], $command, $params, $input['key']);
                 return $this->redirect($response, '/jobs/' . $job['job_uuid']);
             }
@@ -395,6 +409,14 @@ final class PanelController
             }
             return $this->reseller($response, $path, $this->page($request), $request->getQueryParams());
         } catch (ApiException $e) {
+            if ($e->errorCode === 'confirm_premium') {
+                $id = Util::uuid();
+                $input['_approved'] = $e->details;
+                $_SESSION['premium'] = ['id' => $id, 'path' => $path, 'user' => $this->user['id'], 'expires' => time() + 600,
+                    'request' => Crypto::encrypt(Util::json($input), 'premium:' . $id)];
+                return $this->render($response, 'premium.twig', ['title' => 'Confirm premium pricing',
+                    'prices' => $e->details, 'confirmation' => $id, 'auto' => ($input['action'] ?? '') === 'auto-renew']);
+            }
             return $this->render($response->withStatus($e->httpStatus), $path === '/login' ? 'login.twig' : 'error.twig',
                 ['title' => $path === '/login' ? 'Sign in' : 'Request could not be completed', 'error' => $e->getMessage(),
                     'passkeys_available' => $path === '/login' && PanelPasskeys::available(),
@@ -479,6 +501,7 @@ final class PanelController
             $listing = Storefront::listing($catalog, $name);
             $status = $listing === null ? 'unsupported' : ($listing['registration'] === [] ? 'unpriced'
                 : PublicDomainChecks::status($this->pdo, $listing, $name));
+            if ($listing !== null) { PublicDomainChecks::applyPrice($this->pdo, $listing, $name); }
             $results[$name] = ['status' => $status, 'listing' => $listing];
         }
         if (($query['status'] ?? null) === '1') {
@@ -516,6 +539,7 @@ final class PanelController
         $items = [];
         foreach ($cart as $name => $years) {
             $listing = Storefront::listing($catalog, $name);
+            if ($listing !== null) { PublicDomainChecks::applyPrice($this->pdo, $listing, $name); }
             $price = $listing['registration'][$years] ?? null;
             $items[$name] = ['years' => $years, 'price' => $price,
                 'can_checkout' => $price !== null && $this->user !== null && Domains::checkoutEnabled($this->user)
@@ -649,6 +673,7 @@ final class PanelController
         return $this->render($response->withHeader('Cache-Control', 'no-store'), 'order.twig', [
             'title' => Domains::orderLabel($action) . ' · ' . $order['domainname'],
             'id' => $id, 'action' => $action, 'domain_url' => $domainUrl, 'retry_url' => $retryUrl, 'status' => $order['status'],
+            'premium' => $order['data']['premium'] ?? null,
             'years' => $order['data']['years'], 'price' => $price, 'currency' => $order['order_currency'],
             'availability' => $availability, 'tmch_notice' => $notice, 'domain_name' => $order['domainname'],
             'enough_wallet' => Util::compareMoney($this->user['available_balance'], $price) >= 0,
@@ -1101,10 +1126,8 @@ final class PanelController
                 return $this->redirect($response, '/orders/' . $order);
             }
             if ($domain !== null && ($input['action'] ?? null) === 'auto-renew') {
-                if (!$retail) {
-                    throw new ApiException(403, 'auto_renewal_unavailable', 'Per-domain auto-renewal is available to registrar customers.');
-                }
-                DomainRenewals::setDomainPreference($this->pdo, $this->user, $domain, $input['auto_renew'] ?? null, $ip);
+                if ($admin) { throw new ApiException(403, 'auto_renewal_unavailable', 'Use your own domain page.'); }
+                DomainRenewals::setDomainPreference($this->pdo, $this->user, $domain, $input['auto_renew'] ?? null, $ip, $input);
                 $_SESSION['flash'] = 'Automatic renewal preference saved.';
                 return $this->redirect($response, $url . '#renew');
             }
@@ -1135,6 +1158,7 @@ final class PanelController
             'version' => $version, 'batch' => $batch, 'page' => $this->page($request),
             'resellers' => $admin ? PanelData::rows($this->pdo, 'SELECT id, username FROM resellers ORDER BY username') : [],
             'retail_checkout' => $retail, 'purchase_invoicing' => $retail && Invoices::enabled(),
+            'premium_enabled' => $domain !== null && Premium::settings($this->pdo, $domain['registry_id'], $domain['object_name']) !== null,
             'auto_dns' => DnsZones::enabled(),
             'registrar_nameservers' => $domain === null ? DomainParams::registrarNameservers() : [],
             'registry_fields' => DomainParams::REGISTRATION_FIELDS,
@@ -1284,6 +1308,7 @@ final class PanelController
                 if (in_array($available, [true, 1, '1', 'true'], true)) { $row['status'] = 'Available'; }
                 elseif (in_array($available, [false, 0, '0', 'false'], true)) { $row['status'] = 'Unavailable'; }
                 $row['reason'] = is_string($domain['reason'] ?? null) ? $domain['reason'] : '';
+                $row['premium'] = $domain['premium'] ?? null;
                 if (isset($domain['tmch_notice'])) {
                     $row['tmch_url'] = '/tmch?check=' . rawurlencode($id);
                 } elseif (isset($domain['tmch_error'])) {
@@ -1377,7 +1402,7 @@ final class PanelController
         $id = $registry['id'];
         $sql = match ($view) {
             'edit' => 'SELECT rr.reseller_id, u.username, rr.enabled FROM reseller_registries rr JOIN resellers u ON u.id = rr.reseller_id WHERE rr.registry_id = ? ORDER BY u.username',
-            'tlds' => 'SELECT tld, enabled, signup_public, use_tmch FROM registry_tlds WHERE registry_id = ? ORDER BY tld',
+            'tlds' => 'SELECT tld, enabled, signup_public, use_tmch, has_premiums, fee_version, premium_markup FROM registry_tlds WHERE registry_id = ? ORDER BY tld',
             'permissions' => 'SELECT rt.reseller_id, u.username, rt.tld, rt.enabled FROM reseller_tlds rt JOIN resellers u ON u.id = rt.reseller_id WHERE rt.registry_id = ? ORDER BY u.username, rt.tld',
         };
         $data = ['title' => match ($view) { 'edit' => 'Manage registry: ', 'tlds' => 'TLDs: ', 'permissions' => 'TLD permissions: ' } . $registry['name'],

@@ -1,6 +1,7 @@
 {% extends 'layouts/app.twig' %}
 {% block content %}
 <div class="card card-body mb-3">
+  {% if premium %}<div><span class="badge bg-yellow-lt">Premium</span>{% if premium.renewal %} Annual renewal {{ premium.renewal }} {{ currency }}{% endif %}</div>{% endif %}
   <p class="h2">{{ price }} {{ currency }}</p>
   {% if tax %}<p class="text-secondary">Net {{ tax.net }} {{ currency }} · VAT {{ tax.rate }}% ({{ tax.country }}) {{ tax.vat }} {{ currency }}</p>{% endif %}
   <p>{{ years }} {{ years == 1 ? 'year' : 'years' }}</p>

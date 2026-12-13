@@ -108,6 +108,7 @@ final class Domains
             $routes = $domain === null ? PanelData::checkRoutes($pdo, $owner, $names)
                 : [['name' => $domain['object_name'], 'registry_id' => $domain['registry_id']]];
             $registrarNameservers = $action === 'create' ? DomainParams::selectedRegistrarNameservers($input) : [];
+            $premiums = [];
             $prepared = [];
             foreach ($routes as $route) {
                 $row = ['id' => Util::uuid(), 'batch_id' => $key, 'reseller_id' => $owner, 'registry_id' => $route['registry_id'] ?? null,
@@ -134,10 +135,16 @@ final class Domains
                         throw new ApiException(409, 'domain_busy', 'An existing operation must finish or be reconciled before another request.');
                     }
                     Access::domains($pdo, $row['registry_id'], $owner, $action === 'create' ? 'domain.create' : 'domain.info', ['domainname' => $row['domainname']]);
+                    foreach ($steps as &$step) {
+                        $premium = Premium::prepare($pdo, $row['registry_id'], $owner, $step['command'], $step['params']);
+                        if ($premium) { $premiums[$row['domainname']] = $premium; }
+                    }
+                    unset($step);
                     $row['data']['steps'] = $steps;
                 } catch (ApiException $e) { $row['status'] = 'rejected'; $row['data']['message'] = $e->errorCode . ': ' . $e->getMessage(); }
                 $prepared[] = $row;
             }
+            Premium::confirm($premiums, $input);
             $pdo->beginTransaction();
             try {
                 foreach ($prepared as $row) {
@@ -207,6 +214,8 @@ final class Domains
             }
             $step = $steps[array_key_last($steps)];
             $expiry = self::checkOrderTarget($pdo, $action, $owner, $registry, $profile, $step);
+            $premium = Premium::prepare($pdo, $registry, $owner, $step['command'], $step['params']);
+            $steps[array_key_last($steps)] = $step;
             [$price, $currency] = Ledger::price($pdo, $registry, $owner, $step['command'], $step['params'], $actor['currency']);
             if ($currency !== $actor['currency']) {
                 throw new ApiException(409, 'currency_mismatch', 'The domain price currency must match your wallet.');
@@ -215,8 +224,9 @@ final class Domains
             self::throttle($pdo, $owner);
 
             $data = ['action' => $action, 'steps' => $steps, 'message' => '', 'years' => $years, 'purchase_billing' => $purchaseBilling];
+            if ($premium) { $data['premium'] = $premium; }
             if ($action === 'create') {
-                $check = Ledger::createJob($pdo, $owner, $registry, 'domain.check', 'order-check-' . $id, ['domains' => [$name]]);
+                $check = Ledger::createJob($pdo, $owner, $registry, 'domain.check', 'order-check-' . $id, ['domains' => [$name], 'years' => $years]);
                 $data['check'] = $check['job_id'];
             } elseif ($action === 'renew') {
                 $data['expiry'] = $expiry;
@@ -372,6 +382,17 @@ final class Domains
         });
     }
 
+    public static function refreshQuote(PDO $pdo, array $order): void
+    {
+        if ($order['status'] !== 'review') { return; }
+        $steps = $order['data']['steps'];
+        $step = $steps[array_key_last($steps)];
+        $current = Premium::prepare($pdo, $order['registry_id'], $order['reseller_id'], $step['command'], $step['params']);
+        if ($current !== ($order['data']['premium'] ?? null)) {
+            throw new ApiException(409, 'price_changed', 'The domain price changed. Request a new quote.');
+        }
+    }
+
     public static function requireReviewable(PDO $pdo, array $order): void
     {
         if ($order['status'] !== 'review' || self::orderAvailability($pdo, $order) !== 'available') {
@@ -402,6 +423,7 @@ final class Domains
             if (in_array($order['status'], self::ACTIVE, true) || $order['status'] === 'succeeded') {
                 return;
             }
+            self::refreshQuote($pdo, $order);
             self::requireReviewable($pdo, $order);
             $start = $pdo->prepare("UPDATE panel_domain_operations o JOIN wallets w ON w.reseller_id = o.reseller_id
                 SET o.status = 'prepared' WHERE o.id = ? AND o.status = 'review' AND w.currency = o.order_currency

@@ -31,7 +31,11 @@ final class Tmch
 
     public static function check(object $epp, array $params, array $scope, ?callable $download = null): mixed
     {
-        $result = Util::normalize($epp->domainCheck($params));
+        return self::claims($epp, Util::normalize($epp->domainCheck($params)), $scope, $download);
+    }
+
+    public static function claims(object $epp, mixed $result, array $scope, ?callable $download = null): mixed
+    {
         if (!is_array($result) || (int) ($result['code'] ?? 0) !== 1000 || !is_array($result['domains'] ?? null)) {
             return $result;
         }

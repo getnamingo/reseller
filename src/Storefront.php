@@ -48,7 +48,7 @@ final class Storefront
         }
         $catalog = [];
         $currency = strtoupper(Config::get('PANEL_REGISTRATION_CURRENCY', 'EUR'));
-        $zones = PanelData::rows($pdo, 'SELECT t.tld, t.registry_id, r.profile FROM registry_tlds t JOIN registries r ON r.id = t.registry_id
+        $zones = PanelData::rows($pdo, 'SELECT t.tld, t.registry_id, t.has_premiums, r.profile FROM registry_tlds t JOIN registries r ON r.id = t.registry_id
             WHERE r.enabled = 1 AND r.signup_public = 1 AND t.enabled = 1 AND t.signup_public = 1 ORDER BY t.tld');
         $counts = array_count_values(array_column($zones, 'tld'));
         foreach ($zones as $zone) {

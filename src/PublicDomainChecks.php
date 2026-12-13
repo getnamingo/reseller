@@ -32,6 +32,7 @@ final class PublicDomainChecks
         $stmt = $pdo->prepare("INSERT INTO public_domain_checks (registry_id, domainname, expires_at)
             VALUES (?, ?, UTC_TIMESTAMP(6) + INTERVAL 90 SECOND)
             ON DUPLICATE KEY UPDATE
+                premium_json = IF(expires_at <= UTC_TIMESTAMP(6), NULL, premium_json),
                 result = IF(expires_at <= UTC_TIMESTAMP(6), NULL, result),
                 dispatched_until = IF(expires_at <= UTC_TIMESTAMP(6), NULL, dispatched_until),
                 dispatch_id = IF(expires_at <= UTC_TIMESTAMP(6), NULL, dispatch_id),
@@ -42,6 +43,20 @@ final class PublicDomainChecks
                 $stmt->execute([$listing['registry_id'], $name]);
             }
         }
+    }
+
+    public static function applyPrice(PDO $pdo, array &$listing, string $name): void
+    {
+        if (empty($listing['has_premiums'])) { return; }
+        $cached = PanelData::rows($pdo, 'SELECT result, premium_json FROM public_domain_checks
+            WHERE registry_id = ? AND domainname = ? AND expires_at > UTC_TIMESTAMP(6)', [$listing['registry_id'], $name])[0] ?? [];
+        if (($cached['result'] ?? null) === 'available' && !$cached['premium_json']) { return; }
+        $price = json_decode($cached['premium_json'] ?? 'null', true);
+        $listing['premium'] = $price !== null;
+        foreach ($listing['registration'] as $years => &$term) {
+            $term['display'] = $price && $years === 1 ? $price['amount'] . ' ' . $price['currency'] : 'Quote at checkout';
+        }
+        $listing['renewal'] = $price ? ['period' => 1, 'display' => $price['renewal'] . ' ' . $price['currency']] : null;
     }
 
     public static function status(PDO $pdo, array $listing, string $name): string
@@ -94,10 +109,10 @@ final class PublicDomainChecks
         try {
             $results = self::queryRegistry($pdo, $registry, $dispatch);
             $stmt = $pdo->prepare("UPDATE public_domain_checks
-                SET result = ?, expires_at = UTC_TIMESTAMP(6) + INTERVAL 60 SECOND, dispatch_id = NULL, dispatched_until = NULL
+                SET result = ?, premium_json = ?, expires_at = UTC_TIMESTAMP(6) + INTERVAL 60 SECOND, dispatch_id = NULL, dispatched_until = NULL
                 WHERE dispatch_id = ? AND domainname = ?");
             foreach ($results as $name => $status) {
-                $stmt->execute([$status, $dispatch, $name]);
+                $stmt->execute([$status['status'] ?? $status, isset($status['premium']) ? Util::json($status['premium']) : null, $dispatch, $name]);
             }
         } finally {
             $pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([Queue::lockName($registry)]);
@@ -107,7 +122,7 @@ final class PublicDomainChecks
 
     private static function queryRegistry(PDO $pdo, string $registry, string $dispatch): array
     {
-        $rows = PanelData::rows($pdo, 'SELECT c.domainname, t.tld, r.profile, r.config_nonce, r.config_cipher
+        $rows = PanelData::rows($pdo, 'SELECT c.domainname, t.tld, t.has_premiums, t.fee_version, t.premium_markup, r.profile, r.config_nonce, r.config_cipher
             FROM public_domain_checks c JOIN registries r ON r.id = c.registry_id
             JOIN registry_tlds t ON t.registry_id = c.registry_id AND t.tld = SUBSTRING(c.domainname, LOCATE(\'.\', c.domainname) + 1)
             WHERE c.dispatch_id = ? AND c.registry_id = ? AND c.expires_at > UTC_TIMESTAMP(6) AND c.dispatched_until > UTC_TIMESTAMP(6)
@@ -127,8 +142,16 @@ final class PublicDomainChecks
             ini_set('default_socket_timeout', (string) $config['connection']['timeout']);
             $params = ['domains' => $names];
             CommandCatalog::validateParams('domain.check', $params, $row['profile']);
+            $fees = [];
+            foreach ($rows as $zone) {
+                if (!$zone['has_premiums']) { continue; }
+                if ($row['profile'] !== 'generic') { return $results; }
+                $fees[$zone['domainname']] = $zone;
+                Premium::login($config, $zone);
+            }
             $result = Util::normalize(EppWorker::withConnection($row['profile'], $config,
-                static fn ($epp) => $epp->domainCheck($params)));
+                static fn ($epp) => $fees ? Premium::check($pdo, $epp, $fees, $registry, CommandCatalog::GLOBAL_PRICE_UUID,
+                    strtoupper(Config::get('PANEL_REGISTRATION_CURRENCY', 'EUR')), $params) : $epp->domainCheck($params)));
             if (isset($result['error']) || (int) ($result['code'] ?? 0) !== 1000 || !is_array($result['domains'] ?? null)) {
                 return $results;
             }
@@ -140,6 +163,10 @@ final class PublicDomainChecks
                         false, 0, '0', 'false' => 'unavailable',
                         default => 'unknown',
                     };
+                    if (isset($domain['premium'])) {
+                        unset($domain['premium']['token']);
+                        $results[$name] = ['status' => $results[$name], 'premium' => $domain['premium']];
+                    }
                 }
             }
         } catch (Throwable $e) {

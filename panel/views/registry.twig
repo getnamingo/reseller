@@ -22,6 +22,12 @@
 {% if view != 'tlds' %}<input type="hidden" name="reseller_id" value="{{ row.reseller_id }}">{% endif %}{% if view != 'edit' %}<input type="hidden" name="tld" value="{{ row.tld }}">{% endif %}<input type="hidden" name="enabled" value="{{ row.enabled ? '0' : '1' }}"><button class="btn btn-sm {{ row.enabled ? 'btn-success' : 'btn-secondary' }}">{{ row.enabled ? 'Enabled — disable' : 'Disabled — enable' }}</button></form>
 {% if view == 'tlds' %}
 <form method="post" class="mb-2">{{ forms.hidden('tld.public', csrf) }}<input type="hidden" name="tld" value="{{ row.tld }}"><input type="hidden" name="enabled" value="{{ row.signup_public ? '0' : '1' }}"><button class="btn btn-sm btn-outline-primary">{{ row.signup_public ? 'Remove from public signup' : 'Allow public signup' }}</button></form>
+<details class="mb-2"><summary>Premium domains · {{ row.has_premiums ? 'On' : 'Off' }}</summary>
+<form method="post" class="mt-2">{{ forms.hidden('tld.premiums', csrf) }}<input type="hidden" name="tld" value="{{ row.tld }}">
+<label class="form-label">Premium pricing<select class="form-select" name="enabled"><option value="0">Off</option><option value="1" {{ row.has_premiums ? 'selected' }}>On</option></select></label>
+<label class="form-label">EPP fee version<select class="form-select" name="fee_version"><option>1.0</option><option {{ row.fee_version == '0.9' ? 'selected' }}>0.9</option></select></label>
+<label class="form-label">Markup (%)<input class="form-control" type="number" min="0" max="9999.99" step="0.01" name="premium_markup" value="{{ row.premium_markup }}" required></label>
+<button class="btn btn-sm btn-primary">Save premium pricing</button></form></details>
 <form method="post" class="mb-2">{{ forms.hidden('tld.tmch', csrf) }}<input type="hidden" name="tld" value="{{ row.tld }}"><input type="hidden" name="enabled" value="{{ row.use_tmch ? '0' : '1' }}"><button class="btn btn-sm btn-outline-primary">{{ row.use_tmch ? 'Disable TMCH Claims' : 'Enable TMCH Claims' }}</button></form>
 <form method="post">{{ forms.hidden('tld.delete', csrf) }}<input type="hidden" name="tld" value="{{ row.tld }}">{{ forms.confirmed('Remove unused TLD, grants and prices') }}<button class="btn btn-sm btn-outline-danger">Remove unused TLD</button></form>
 {% elseif view == 'permissions' %}<form method="post">{{ forms.hidden('tld.unassign', csrf) }}<input type="hidden" name="reseller_id" value="{{ row.reseller_id }}"><input type="hidden" name="tld" value="{{ row.tld }}"><button class="btn btn-sm btn-outline-danger">Remove assignment</button></form>{% endif %}

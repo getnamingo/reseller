@@ -57,6 +57,7 @@ final class Payments
     public function startOrder(string $owner, string $id): array
     {
         return Domains::withAccountLock($this->pdo, $owner, function () use ($owner, $id): array {
+            Domains::refreshQuote($this->pdo, Domains::order($this->pdo, $owner, $id));
             return $this->transaction(function () use ($owner, $id): array {
                 $order = Domains::order($this->pdo, $owner, $id, true);
                 if ($order['status'] === 'checkout') {
