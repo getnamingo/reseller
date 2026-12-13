@@ -1,0 +1,12 @@
+{% extends 'layouts/app.twig' %}
+{% block content %}
+<div class="card card-body">
+  {% if tmch_notice %}
+    {% include 'partials/tmch_notice.twig' %}
+    <p class="mb-0">Check reference <code>{{ check_id }}</code></p>
+  {% else %}
+    <p>Some domain names match records in the Trademark Clearinghouse. If your registration requires a notice, you will be asked to review the trademark information and confirm your decision before registering.</p>
+    <p class="mb-0">Open your domain order or run a single-domain check from your account to view a notice.</p>
+  {% endif %}
+</div>
+{% endblock %}

@@ -18,7 +18,14 @@
       if (!Array.isArray(data.rows) || data.rows.length !== cells.length || typeof data.pending !== 'boolean') throw new Error('Invalid result');
       data.rows.forEach((row, index) => {
         cells[index][2].textContent = ['Queued', 'Processing', 'Pending'].includes(row.status) ? 'Checking…' : row.status;
-        cells[index][3].textContent = row.reason;
+        const reason = cells[index][3];
+        reason.textContent = row.reason;
+        if (typeof row.tmch_url === 'string' && row.tmch_url.startsWith('/tmch?check=')) {
+          const notice = document.createElement('a');
+          notice.href = row.tmch_url;
+          notice.textContent = 'Read Trademark Claims notice';
+          reason.append(' ', notice);
+        }
       });
       if (data.retryable === true) throw new Error('Job read temporarily unavailable');
       failures = 0;

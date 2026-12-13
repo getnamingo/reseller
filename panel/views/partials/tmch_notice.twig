@@ -1,0 +1,6 @@
+<section class="mb-3" aria-label="Trademark Claims notice">
+  <h2>Trademark Claims notice for {{ domain_name }}</h2>
+  <p>This domain matches records in the Trademark Clearinghouse. Review the listed marks, jurisdictions, and goods and services before deciding whether to register. Your rights depend on your intended use and applicable law. If you are unsure, consult a trademark adviser.</p>
+  <dl><dt>Notice ID</dt><dd>{{ tmch_notice.noticeID }}</dd><dt>Expires (UTC)</dt><dd>{{ tmch_notice.notAfter }}</dd></dl>
+  {% for claim in tmch_notice.claims %}<div class="border rounded p-3 mb-2">{{ claim|nl2br }}</div>{% endfor %}
+</section>

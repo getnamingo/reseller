@@ -444,3 +444,15 @@ transfer correlation, cancellation, purge retention, report XML and v3-to-v4 mig
 Registry observations are simulated; no live registry commands are sent.
 
 The dedicated panel transfer pages now support bulk incoming requests and direction-scoped decisions; see the Transfers section in `docs/panel.md`. API transfer jobs are included in the same transfer index. Idle managed domains are periodically queried to discover outgoing requests without consuming the shared poll queue.
+
+### Trademark Claims
+
+For a TLD with `use_tmch` enabled, an available result from `domain.check` may
+include `tmch_required`. A single-domain check adds `tmch_notice` with the CNIS
+notice details. Display the notice and record the prospective registrant's
+affirmative acceptance. In `domain.create` params, supply `tmch_check` (the
+original check job UUID) and `acceptedDate` (UTC, e.g. `2026-12-13T12:00:00Z`).
+ONE verifies the check belongs to the same account, registry and domain and
+copies `noticeID` and `notAfter` from CNIS. If the check reports `tmch_error`,
+retry before committing to the registration. For a matched domain, add DS
+records after Claims registration.

@@ -159,6 +159,13 @@ final class Admin
                         $pdo->prepare('UPDATE registry_tlds SET signup_public = ? WHERE registry_id = ? AND tld = ?')
                             ->execute([$flag(), $target, $metadata['tld']]);
                         break;
+                    case 'tld.tmch':
+                        $target = $id('registry_id');
+                        $metadata['tld'] = Access::tld($get('tld'));
+                        $metadata['enabled'] = $flag();
+                        $pdo->prepare('UPDATE registry_tlds SET use_tmch = ? WHERE registry_id = ? AND tld = ?')
+                            ->execute([$metadata['enabled'], $target, $metadata['tld']]);
+                        break;
                     case 'tld.access':
                         $target = $id('registry_id');
                         $metadata['tld'] = Access::tld($get('tld'));

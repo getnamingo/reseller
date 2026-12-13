@@ -122,6 +122,14 @@ final class Domains
                     $steps = str_starts_with($action, 'transfer-')
                         ? Transfers::plan($reg['profile'], substr($action, 9), $row['domainname'], $input)
                         : DomainParams::plan($reg['profile'], $action, $row['domainname'], $input, $registrarNameservers);
+                    if ($action === 'create' && !empty($input['tmch_check'])) {
+                        if (count($names) !== 1) {
+                            throw new ApiException(422, 'tmch_single_domain_required', 'Submit the claims acceptance for one domain at a time.');
+                        }
+                        $create = array_key_last($steps) - 1; // The final step refreshes domain info.
+                        $steps[$create]['params'] += ['tmch_check' => DomainParams::text($input, 'tmch_check'),
+                            'acceptedDate' => DomainParams::text($input, 'acceptedDate')];
+                    }
                     if ($busy && !self::followup($pdo, $owner, $row['registry_id'], $row['domainname'], $steps[0])) {
                         throw new ApiException(409, 'domain_busy', 'An existing operation must finish or be reconciled before another request.');
                     }
@@ -315,7 +323,7 @@ final class Domains
         return self::decode($row);
     }
 
-    public static function orderAvailability(PDO $pdo, array $order): string
+    public static function orderAvailability(PDO $pdo, array $order, ?array &$notice = null): string
     {
         if (strtotime($order['created_at'] . ' UTC') < time() - 1200) {
             return 'expired';
@@ -325,14 +333,43 @@ final class Domains
         }
         $check = Ledger::fetchJob($pdo, $order['data']['check'], $order['reseller_id']);
         if ($check['status'] === 'succeeded') {
-            foreach ($check['result']['domains'] ?? [] as $domain) {
-                if (is_array($domain) && strtolower($domain['name'] ?? '') === $order['domainname']) {
-                    return in_array($domain['avail'] ?? null, [1, '1', true], true) ? 'available' : 'unavailable';
+            $domain = Tmch::domainResult($check, $order['domainname']);
+            if (!in_array($domain['avail'] ?? null, [1, '1', true, 'true'], true)) {
+                return 'unavailable';
+            }
+            if (!empty($domain['tmch_required']) || isset($domain['tmch_error'])) {
+                $notice = $domain['tmch_notice'] ?? null;
+                if ($notice === null || strtotime($notice['notAfter']) <= time()) {
+                    return 'claims_unavailable';
+                }
+                $step = $order['data']['steps'][array_key_last($order['data']['steps'])];
+                if ($step['command'] === 'domain.create_dnssec') {
+                    return 'claims_dnssec';
+                }
+                if (!isset($step['params']['acceptedDate'])) {
+                    return 'claims';
                 }
             }
-            return 'unavailable';
+            return 'available';
         }
         return in_array($check['status'], ['queued', 'processing', 'pending'], true) ? 'checking' : 'unavailable';
+    }
+
+    public static function acceptClaims(PDO $pdo, string $owner, string $id, mixed $accepted): void
+    {
+        self::withAccountLock($pdo, $owner, static function () use ($pdo, $owner, $id, $accepted): void {
+            $order = self::order($pdo, $owner, $id);
+            $availability = self::orderAvailability($pdo, $order);
+            $last = array_key_last($order['data']['steps']);
+            if ($availability === 'available' && isset($order['data']['steps'][$last]['params']['acceptedDate'])) {
+                return;
+            }
+            if ($order['status'] !== 'review' || $availability !== 'claims' || $accepted !== 'yes') {
+                throw new ApiException(409, 'tmch_acceptance_required', 'Review and accept the trademark claims notice for your current order.');
+            }
+            $order['data']['steps'][$last]['params'] += ['tmch_check' => $order['data']['check'], 'acceptedDate' => gmdate('Y-m-d\TH:i:s\Z')];
+            self::save($pdo, $order);
+        });
     }
 
     public static function requireReviewable(PDO $pdo, array $order): void
