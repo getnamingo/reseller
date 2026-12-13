@@ -135,11 +135,14 @@ try {
     // Both new profiles must be selectable, persist on create/update and resolve to the pinned client's implementation.
     foreach (['RO'=>'RoEpp','SI'=>'SiEpp'] as $profile=>$class) {
         check(Namingo\ResellerApi\CommandCatalog::normalizeProfile(strtolower($profile)) === $profile, $profile . ' normalizes for CLI/API configuration');
-        check(str_contains(html('/admin/registries'), '>' . $profile . '</option>'), $profile . ' offered in add-registry form');
+        $label = $profile === 'RO' ? 'RoTLD (.ro)' : 'ARNES (.si)';
+        check(str_contains(html('/admin/registries'), '<option value="' . $profile . '">' . $label . '</option>'), $profile . ' offered in add-registry form');
         check(request('/admin/registries','POST',['action'=>'registry.save','name'=>'Profile '.$profile,'profile'=>$profile,'config_json'=>$config])->getStatusCode()===303, $profile . ' registry can be created');
         $profileId=value('SELECT id FROM registries WHERE name=?',['Profile '.$profile]);
         check(value('SELECT profile FROM registries WHERE id=?',[$profileId])===$profile, $profile . ' persisted on create');
-        check(str_contains(html('/admin/registries/'.$profileId),'<option selected>'.$profile.'</option>'), $profile . ' preselected in update form');
+        check(str_contains(html('/admin/registries/'.$profileId),'<option value="' . $profile . '" selected>'.$label.'</option>'), $profile . ' preselected in update form');
+        check(str_contains(html('/admin/registries/'.$profileId.'/tlds'), 'Inherited EPP profile · '.$label)
+            && str_contains(html('/admin/registries'), 'Profile '.$profile.' — '.$label), 'TLD forms show the inherited profile');
         $replacement=$profile==='RO'?'SI':'RO';
         check(request('/admin/registries/'.$profileId,'POST',['action'=>'registry.save','name'=>'Updated profile '.$profile,'profile'=>$replacement,'config_json'=>$config])->getStatusCode()===303
             && value('SELECT profile FROM registries WHERE id=?',[$profileId])===$replacement, $profile . ' registry profile can be updated');

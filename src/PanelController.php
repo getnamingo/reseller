@@ -1408,7 +1408,7 @@ final class PanelController
         $data = ['title' => match ($view) { 'edit' => 'Manage registry: ', 'tlds' => 'TLDs: ', 'permissions' => 'TLD permissions: ' } . $registry['name'],
             'section' => 'registries', 'registry' => $registry, 'view' => $view, 'page' => $page, 'path' => $path, 'paginate' => true,
             'rows' => PanelData::rows($this->pdo, $sql . " LIMIT 51 OFFSET {$offset}", [$id]),
-            'profiles' => CommandCatalog::profiles(),
+            'profiles' => RegistryForm::profiles(),
             'resellers' => $view === 'permissions'
                 ? PanelData::rows($this->pdo, 'SELECT u.id, u.username, rr.enabled FROM resellers u JOIN reseller_registries rr ON rr.reseller_id = u.id WHERE rr.registry_id = ? ORDER BY u.username', [$id])
                 : PanelData::rows($this->pdo, 'SELECT id, username FROM resellers ORDER BY username LIMIT 500'),
@@ -1444,8 +1444,10 @@ final class PanelController
         $data = ['title' => $title, 'section' => $section, 'page' => $page, 'path' => '/admin/' . $section,
             'rows' => $section === 'prices' ? PanelData::adminPriceGroups($this->pdo, 51, $offset) : PanelData::rows($this->pdo, $sql . " LIMIT 51 OFFSET {$offset}"), 'columns' => $columns, 'paginate' => true,
             'resellers' => PanelData::rows($this->pdo, 'SELECT id, username FROM resellers ORDER BY username LIMIT 500'),
-            'registries' => PanelData::rows($this->pdo, 'SELECT id, name FROM registries ORDER BY name LIMIT 500'),
-            'profiles' => CommandCatalog::profiles(), 'commands' => array_column(CommandCatalog::all(), 'command')];
+            'registries' => PanelData::rows($this->pdo, $section === 'registries'
+                ? 'SELECT id, name, profile FROM registries ORDER BY name'
+                : 'SELECT id, name FROM registries ORDER BY name LIMIT 500'),
+            'profiles' => RegistryForm::profiles(), 'commands' => array_column(CommandCatalog::all(), 'command')];
         if ($section === 'registries') { $data['registry_form'] = RegistryForm::fields(); }
         if ($section === 'prices') {
             $data['price_operations'] = CommandCatalog::priceOperations();

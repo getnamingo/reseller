@@ -4,7 +4,7 @@
 {% block page_actions %}{% if section == 'prices' %}<button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#add-price">Add price</button>{% elseif section == 'resellers' %}<button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#add-reseller">{{ labels.add_account }}</button>{% elseif section == 'registries' %}<div class="btn-list"><button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#add-registry">Add a registry</button><button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#add-tld">Add TLD</button></div>{% endif %}{% endblock %}
 {% block content %}
 <datalist id="resellers">{% for item in resellers %}<option value="{{ item.id }}">{{ item.username }}</option>{% endfor %}</datalist>
-<datalist id="registries">{% for item in registries %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}</datalist>
+{% if section != 'registries' %}<datalist id="registries">{% for item in registries %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}</datalist>{% endif %}
 {% if section not in ['prices', 'deposits', 'jobs'] %}
 <div class="{{ section in ['prices', 'resellers', 'registries'] ? 'mb-4' : 'action-grid mb-4' }}">
 {% if section == 'resellers' %}
@@ -34,7 +34,7 @@
 {% if section == 'registries' %}
 <div class="modal modal-blur fade" id="add-registry" tabindex="-1" aria-labelledby="add-registry-title" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable"><form method="post" class="modal-content">{{ forms.hidden('registry.save', csrf) }}
 <div class="modal-header"><h2 class="modal-title" id="add-registry-title">Add a registry</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
-<div class="modal-body">{{ forms.input('name', 'Display name') }}<label class="form-label mb-3">EPP profile<select class="form-select" name="profile">{% for profile in profiles %}<option>{{ profile }}</option>{% endfor %}</select></label>
+<div class="modal-body">{{ forms.input('name', 'Display name') }}{{ forms.select('profile', 'EPP profile', profiles) }}
 {% include 'partials/registry_fields.twig' %}<p class="text-secondary">Registry configuration is stored encrypted.</p></div>
 <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary">Create registry</button></div></form></div></div>
 {% include 'partials/add_tld_modal.twig' %}

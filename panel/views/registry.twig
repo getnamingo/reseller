@@ -8,7 +8,7 @@
 <datalist id="resellers">{% for reseller in resellers %}<option value="{{ reseller.id }}">{{ reseller.username }}</option>{% endfor %}</datalist>
 {% if view == 'edit' %}
 <div class="card card-body mb-4"><h2 class="card-title">Update registry</h2><form method="post" id="update-registry-form">{{ forms.hidden('registry.save', csrf) }}{{ forms.input('name', 'Display name', 'text', registry.name) }}
-<label class="form-label mb-3">EPP profile<select class="form-select" name="profile">{% for profile in profiles %}<option{% if profile == registry.profile %} selected{% endif %}>{{ profile }}</option>{% endfor %}</select></label>
+<label class="form-label mb-3">EPP profile<select class="form-select" name="profile">{% for code, label in profiles %}<option value="{{ code }}"{% if code == registry.profile %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
 {% include 'partials/registry_fields.twig' with {registry_ssl_generator: true} %}
 <p class="text-secondary">Stored configuration is loaded into these administrator-only fields and saved encrypted.</p><button class="btn btn-primary" type="submit">Save registry</button></form></div>
 <div class="row row-cards mb-4"><div class="col-md-6"><div class="card card-body h-100"><h2 class="card-title">Registry state</h2><form method="post">{{ forms.hidden('registry.status', csrf) }}<input type="hidden" name="enabled" value="{{ registry.enabled ? '0' : '1' }}"><button class="btn {{ registry.enabled ? 'btn-success' : 'btn-secondary' }}">{{ registry.enabled ? 'Enabled — disable' : 'Disabled — enable' }}</button></form>
