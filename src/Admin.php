@@ -159,6 +159,21 @@ final class Admin
                         $pdo->prepare('UPDATE registry_tlds SET signup_public = ? WHERE registry_id = ? AND tld = ?')
                             ->execute([$flag(), $target, $metadata['tld']]);
                         break;
+                    case 'tld.premiums':
+                        $target = $id('registry_id');
+                        $metadata['tld'] = Access::tld($get('tld'));
+                        $metadata['enabled'] = $flag();
+                        $version = $get('fee_version');
+                        $markup = $get('premium_markup');
+                        if (!in_array($version, ['1.0','0.9'], true) || !preg_match('/^[0-9]{1,4}(?:[.][0-9]{1,2})?$/D', $markup)) {
+                            throw new ApiException(422, 'invalid_premium', 'Choose a fee version and markup from 0 to 9999.99%.');
+                        }
+                        if ($metadata['enabled'] && !PanelData::rows($pdo, "SELECT id FROM registries WHERE id = ? AND profile = 'generic'", [$target])) {
+                            throw new ApiException(422, 'unsupported_fee_profile', 'Premiums require generic EPP.');
+                        }
+                        $pdo->prepare('UPDATE registry_tlds SET has_premiums = ?, fee_version = ?, premium_markup = ? WHERE registry_id = ? AND tld = ?')
+                            ->execute([$metadata['enabled'], $version, $markup, $target, $metadata['tld']]);
+                        break;
                     case 'tld.tmch':
                         $target = $id('registry_id');
                         $metadata['tld'] = Access::tld($get('tld'));

@@ -262,6 +262,21 @@ try {
     check(is_string($pending) && value('SELECT billing_cycle FROM epp_jobs WHERE id = ?', [$pending]) === 'purchase'
         && value("SELECT job_id FROM domain_renewal_cycles WHERE domainname = 'exception.com'") === null,
         'Registrar schedules only the enabled domain and preserves purchase billing');
+    $pdo->prepare("UPDATE epp_jobs SET status = 'processing' WHERE id = ?")->execute([$pending]);
+    Ledger::completeJob($pdo, $pending, 'rejected', ['error' => 'price_changed'], null, renewalNotSent: true);
+    $renewals->run();
+    check(value("SELECT job_id FROM domain_renewal_cycles WHERE domainname = 'override.com'") === null
+        && value('SELECT held_balance FROM wallets WHERE reseller_id = ?', [$owner]) === '0.0000',
+        'A pre-write price rejection releases the hold and waits for approval');
+    request($switchUrl, ['action' => 'auto-renew', 'auto_renew' => '1']);
+    $renewals->run();
+    $previous = $pending;
+    $pending = value("SELECT job_id FROM domain_renewal_cycles WHERE domainname = 'override.com'");
+    $renewals->run();
+    check(is_string($pending) && $pending !== $previous
+        && value("SELECT job_id FROM domain_renewal_cycles WHERE domainname = 'override.com'") === $pending
+        && value('SELECT held_balance FROM wallets WHERE reseller_id = ?', [$owner]) === '10.0000',
+        'Reapproval queues a fresh renewal exactly once for the same expiry');
     $jobRecord = ['id' => $pending, 'reseller_id' => $owner, 'registry_id' => $registry];
     try {
         DomainRenewals::confirmDispatchExpiry($pdo, $jobRecord, 'override.com', $overrideExpiry,

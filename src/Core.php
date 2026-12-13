@@ -660,6 +660,9 @@ final class CommandCatalog
                 throw new ApiException(422, 'missing_parameter', "Missing required base parameter: {$key}", ['parameter' => $key]);
             }
         }
+        if (array_key_exists('feeAmount', $params) || array_key_exists('feeVersion', $params)) {
+            throw new ApiException(422, 'reserved_fee_fields', 'Use a premium_quote from domain.check.');
+        }
         self::validateNode($params, 0);
         if ($command === 'domain.restore_report') { Rgp::validate($params); }
         if ($profile !== null) { ProfileParams::validate(self::normalizeProfile($profile), $command, $params); }
@@ -965,7 +968,7 @@ final class Ledger
             $jobId = Util::uuid();
             $parentJob = Ownership::authorize($pdo, $registryId, $resellerId, $command, $params, $profile, $jobId, true, $validationId !== null);
             if (isset($request['renewal_expiry'])) {
-                DomainRenewals::requireAutomaticTarget($pdo, $resellerId, $registryId, $params['domainname'], $request['renewal_expiry']);
+                DomainRenewals::requireAutomaticTarget($pdo, $resellerId, $registryId, $params['domainname'], $request['renewal_expiry'], $params['premium_quote'] ?? null);
             }
             $effective = $params;
             if ($parentJob !== null && $command === 'domain.transfer') {
@@ -1056,7 +1059,7 @@ final class Ledger
         }
     }
 
-    public static function completeJob(PDO $pdo, string $jobId, string $status, array $result, ?int $eppCode, bool $reconcile = false): void
+    public static function completeJob(PDO $pdo, string $jobId, string $status, array $result, ?int $eppCode, bool $reconcile = false, bool $renewalNotSent = false): void
     {
         if (!in_array($status, ['succeeded', 'rejected', 'unknown', 'pending'], true)) {
             throw new RuntimeException('Invalid final job status.');
@@ -1105,6 +1108,13 @@ final class Ledger
                     }
                     self::entry($pdo, $job['reseller_id'], $jobId, null, 'release', $job['price'], '-' . $job['price'], $job['currency'], 'Release for ' . $job['command']);
                 }
+            }
+
+            // Release only a confirmed pre-write price refusal, atomically with the wallet hold.
+            if ($renewalNotSent && $job['command'] === 'domain.renew' && $job['status'] === 'processing'
+                && $status === 'rejected' && ($result['error'] ?? null) === 'price_changed') {
+                $pdo->prepare("UPDATE domain_renewal_cycles SET job_id = NULL, renewal_attempt = renewal_attempt + 1,
+                    failure_code = 'premium_reapproval_required', problem_notice_at = NULL WHERE job_id = ?")->execute([$jobId]);
             }
 
             $updateJob = $pdo->prepare(
@@ -1332,6 +1342,13 @@ final class Ledger
         $price = $stmt->fetch();
         if ($price === false) {
             throw new ApiException(409, 'price_not_configured', 'No price is configured for this operation and term.');
+        }
+        if (isset($params['premium_quote'])) {
+            if (!Premium::settings($pdo, $registryId, $name)) {
+                throw new ApiException(409, 'price_changed', 'Premium pricing is no longer enabled.');
+            }
+            $price['amount'] = Premium::accepted($params['premium_quote'], $registryId, $resellerId, $name,
+                substr($command, 7), $period, $price['currency']);
         }
         return [$price['amount'], $price['currency']];
     }

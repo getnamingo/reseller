@@ -76,18 +76,30 @@ final class DomainRenewals
         });
     }
 
-    public static function setDomainPreference(PDO $pdo, array $user, array $domain, mixed $value, string $ip): void
+    public static function setDomainPreference(PDO $pdo, array $user, array $domain, mixed $value, string $ip, array $input = []): void
     {
-        if (!Domains::checkoutEnabled($user) || $domain['reseller_id'] !== $user['id']) {
+        $approvalOnly = (int) $user['role'] === 1 && $value === 'default' && Config::get('PLATFORM_MODE', 'reseller') === 'reseller'
+            && Premium::settings($pdo, $domain['registry_id'], $domain['object_name']);
+        if ((!Domains::checkoutEnabled($user) && !$approvalOnly) || $domain['reseller_id'] !== $user['id']) {
             throw new ApiException(403, 'auto_renewal_unavailable', 'Per-domain auto-renewal is available to registrar customers.');
         }
         if (!in_array($value, ['default', '0', '1'], true)) {
             throw new ApiException(422, 'invalid_auto_renewal', 'Choose the automatic renewal setting for this domain.');
         }
-        Domains::withAccountLock($pdo, $user['id'], static function () use ($pdo, $user, $domain, $value, $ip): void {
-            $pdo->prepare("UPDATE object_ownership SET auto_renew_override = ?
+        Domains::withAccountLock($pdo, $user['id'], static function () use ($pdo, $user, $domain, $value, $ip, $input): void {
+            $premium = null;
+            if ($value === '1' || ($value === 'default' && $domain['auto_renew_domains'])) {
+                $params = ['domainname' => $domain['object_name'], 'regperiod' => 1];
+                $premium = Premium::prepare($pdo, $domain['registry_id'], $user['id'], 'domain.renew', $params);
+                Premium::confirm($premium ? [$domain['object_name'] => $premium] : [], $input);
+            }
+            $pdo->prepare("UPDATE object_ownership SET auto_renew_override = ?, approved_renewal = ?
                 WHERE registry_id = ? AND object_name = ? AND object_type = 'domain' AND reseller_id = ?")
-                ->execute([$value === 'default' ? null : $value, $domain['registry_id'], $domain['object_name'], $user['id']]);
+                ->execute([$value === 'default' ? null : $value, $premium['token'] ?? null, $domain['registry_id'], $domain['object_name'], $user['id']]);
+            $pdo->prepare("UPDATE domain_renewal_cycles SET retry_at = NULL, failure_code = NULL, problem_notice_at = NULL
+                WHERE reseller_id = ? AND registry_id = ? AND domainname = ? AND job_id IS NULL
+                AND failure_code IN ('premium_approval_required', 'premium_reapproval_required')")
+                ->execute([$user['id'], $domain['registry_id'], $domain['object_name']]);
             Audit::record($pdo, $user['id'], 'domain.auto_renewal_override', 'domain', $domain['object_name'], $ip,
                 ['registry_id' => $domain['registry_id'], 'setting' => $value]);
         });
@@ -141,20 +153,20 @@ final class DomainRenewals
             ->execute([$expiry, $expiry, $expiry, $expiry, $expiry, $job]);
     }
 
-    public static function requireAutomaticTarget(PDO $pdo, string $owner, string $registry, string $name, string $expiry): void
+    public static function requireAutomaticTarget(PDO $pdo, string $owner, string $registry, string $name, string $expiry, ?string $approval = null): void
     {
         $enabled = self::preferenceSql();
-        $row = PanelData::rows($pdo, "SELECT o.object_name FROM object_ownership o JOIN resellers r ON r.id = o.reseller_id
+        $row = PanelData::rows($pdo, "SELECT o.object_name, o.approved_renewal FROM object_ownership o JOIN resellers r ON r.id = o.reseller_id
             WHERE o.reseller_id = ? AND o.registry_id = ? AND o.object_name = ? AND o.object_type = 'domain'
             AND r.role = 1 AND r.status = 'active' AND o.active = 1 AND o.domain_state = 'active' AND {$enabled} = 1
             AND o.domain_expires_on = ? AND o.domain_expires_on BETWEEN UTC_DATE() AND UTC_DATE() + INTERVAL 7 DAY"
             . ($pdo->inTransaction() ? ' FOR UPDATE' : ''), [$owner, $registry, $name, $expiry]);
-        if ($row === []) {
+        if ($row === [] || $row[0]['approved_renewal'] !== $approval) {
             throw new ApiException(409, 'auto_renewal_changed', 'The domain expiry or automatic renewal setting changed.');
         }
     }
 
-    public static function confirmDispatchExpiry(PDO $pdo, array $job, string $name, string $expected, mixed $info): void
+    public static function confirmDispatchExpiry(PDO $pdo, array $job, string $name, string $expected, mixed $info, ?string $approval = null): void
     {
         $expiry = is_array($info) && (int) ($info['code'] ?? 0) === 1000 ? self::resultExpiry($name, $info) : null;
         if ($expiry === null) {
@@ -164,7 +176,7 @@ final class DomainRenewals
         if ($expiry !== $expected) {
             throw new ApiException(409, 'expiry_changed', 'The registry expiry changed before automatic renewal.');
         }
-        self::requireAutomaticTarget($pdo, $job['reseller_id'], $job['registry_id'], $name, $expected);
+        self::requireAutomaticTarget($pdo, $job['reseller_id'], $job['registry_id'], $name, $expected, $approval);
     }
 
     /** Link the once-per-expiry attempt in the same transaction as the EPP job and wallet hold. */
@@ -241,12 +253,13 @@ final class DomainRenewals
         $enabled = self::preferenceSql();
         $join = self::joinCycle();
         $domains = PanelData::rows($this->pdo, "SELECT o.reseller_id, o.registry_id, o.object_name AS domainname,
-                o.domain_expires_on AS expires_on, r.currency
+                o.domain_expires_on AS expires_on, o.approved_renewal, c.renewal_attempt, r.currency
             FROM object_ownership o JOIN resellers r ON r.id = o.reseller_id LEFT JOIN domain_renewal_cycles c ON {$join}
             WHERE o.object_type = 'domain' AND o.active = 1 AND o.domain_state = 'active' AND o.job_id IS NULL
             AND r.role = 1 AND r.status = 'active' AND {$enabled} = 1
             AND o.domain_expires_on BETWEEN UTC_DATE() AND UTC_DATE() + INTERVAL 7 DAY
             AND o.expiry_checked_at >= UTC_TIMESTAMP(6) - INTERVAL 1 DAY
+            AND COALESCE(c.failure_code, '') <> 'premium_reapproval_required'
             AND c.job_id IS NULL AND (c.retry_at IS NULL OR c.retry_at <= UTC_TIMESTAMP(6))
             AND " . self::NO_PANEL_OPERATION . "
             ORDER BY o.domain_expires_on, o.registry_id, o.object_name LIMIT " . self::BATCH);
@@ -259,9 +272,15 @@ final class DomainRenewals
                         return;
                     }
                     $params = ['domainname' => $name, 'regperiod' => 1];
+                    $premium = Premium::prepare($this->pdo, $registry, $owner, 'domain.renew', $params);
+                    if (($premium['token'] ?? null) !== $domain['approved_renewal']) {
+                        throw new ApiException(409, 'premium_approval_required', 'Confirm the new renewal price on the domain page.');
+                    }
                     [$price, $currency] = Ledger::price($this->pdo, $registry, $owner, 'domain.renew', $params, $domain['currency']);
+                    $key = self::cycleKey($domain);
+                    if (!empty($domain['renewal_attempt'])) { $key[] = (int) $domain['renewal_attempt']; }
                     $job = Ledger::createJob($this->pdo, $owner, $registry, 'domain.renew',
-                        'auto-renew-' . hash('sha256', Util::json(self::cycleKey($domain))), $params,
+                        'auto-renew-' . hash('sha256', Util::json($key)), $params,
                         ['amount' => $price, 'currency' => $currency, 'renewal_expiry' => $expiry]);
                     if (!$job['existing']) {
                         $this->log('automatic_renewal_queued', $domain, ['job_id' => $job['job_id']]);
@@ -359,6 +378,9 @@ final class DomainRenewals
             $message = $domain['failure_code'] === 'insufficient_funds'
                 ? 'Your wallet has insufficient funds. Add credit before expiry or renew the domain from the panel.'
                 : 'Namingo could not queue this renewal. Review the domain in the panel before it expires.';
+            if (in_array($domain['failure_code'], ['premium_approval_required', 'premium_reapproval_required'], true)) {
+                $message = 'Open the domain in the panel to approve its annual renewal price or renew it manually before expiry.';
+            }
             $this->notice($domain, 'problem_notice_at', 'Automatic renewal postponed', $message);
         }
     }

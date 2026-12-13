@@ -50,7 +50,10 @@ async function pollAvailability() {
             const results = await response.json();
             for (const row of pending) {
                 const status = results[row.dataset.domainResult];
-                if (row.dataset.status === 'pending' && Object.hasOwn(labels, status)) showStatus(row, status);
+                if (row.dataset.status === 'pending' && Object.hasOwn(labels, status)) {
+                    if (row.hasAttribute('data-fee-check') && status === 'available') { location.reload(); return; }
+                    showStatus(row, status);
+                }
             }
         }
     } catch {

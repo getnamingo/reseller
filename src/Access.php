@@ -34,7 +34,7 @@ final class Access
     }
 
     /** @return array<string, bool> TMCH setting of each authorized domain's most specific suffix. */
-    public static function domains(PDO $pdo, string $registry, string $reseller, string $command, array $params): array
+    public static function domains(PDO $pdo, string $registry, string $reseller, string $command, array $params, ?array &$fees = null): array
     {
         if (!str_starts_with($command, 'domain.')) {
             return [];
@@ -52,7 +52,7 @@ final class Access
                 array_shift($labels);
                 $zones[] = implode('.', $labels);
             }
-            $stmt = $pdo->prepare('SELECT t.enabled, t.use_tmch, COALESCE(rt.enabled, 0) AS permitted
+            $stmt = $pdo->prepare('SELECT t.enabled, t.use_tmch, t.has_premiums, t.fee_version, t.premium_markup, COALESCE(rt.enabled, 0) AS permitted
                 FROM registry_tlds t LEFT JOIN reseller_tlds rt
                   ON rt.registry_id = t.registry_id AND rt.tld = t.tld AND rt.reseller_id = ?
                 WHERE t.registry_id = ? AND t.tld IN (' . implode(',', array_fill(0, count($zones), '?')) . ')
@@ -62,6 +62,7 @@ final class Access
             if ($row === false || !(bool) $row['enabled'] || !(bool) $row['permitted']) {
                 throw new ApiException(403, 'tld_not_permitted', 'The TLD is unavailable for this reseller.');
             }
+            if ($fees !== null && $row['has_premiums']) { $fees[$name] = $row; }
             $tmch[$name] = (bool) $row['use_tmch'];
         }
         return $tmch;

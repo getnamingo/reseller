@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "87f969923bea731f870c7484445a4a92",
+    "content-hash": "98cfe530e437a68ee3ebfafc6739d0c3",
     "packages": [
         {
             "name": "argora/tabler-assets",
@@ -2706,16 +2706,16 @@
         },
         {
             "name": "pinga/tembo",
-            "version": "v1.1.25",
+            "version": "v1.1.26",
             "source": {
                 "type": "git",
                 "url": "https://github.com/getnamingo/epp-client.git",
-                "reference": "4e4f5b8b22c96851add51ec8030d41dc7f283bfe"
+                "reference": "043f47d5ecf576fa5e49c5bcdfdd224fee9e4999"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/getnamingo/epp-client/zipball/4e4f5b8b22c96851add51ec8030d41dc7f283bfe",
-                "reference": "4e4f5b8b22c96851add51ec8030d41dc7f283bfe",
+                "url": "https://api.github.com/repos/getnamingo/epp-client/zipball/043f47d5ecf576fa5e49c5bcdfdd224fee9e4999",
+                "reference": "043f47d5ecf576fa5e49c5bcdfdd224fee9e4999",
                 "shasum": ""
             },
             "require": {
@@ -2746,9 +2746,9 @@
             "description": "A simple PHP EPP client",
             "support": {
                 "issues": "https://github.com/getnamingo/epp-client/issues",
-                "source": "https://github.com/getnamingo/epp-client/tree/v1.1.25"
+                "source": "https://github.com/getnamingo/epp-client/tree/v1.1.26"
             },
-            "time": "2026-12-06T18:42:06+00:00"
+            "time": "2026-12-13T18:54:16+00:00"
         },
         {
             "name": "psr/cache",

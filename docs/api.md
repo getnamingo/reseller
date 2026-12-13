@@ -456,3 +456,39 @@ ONE verifies the check belongs to the same account, registry and domain and
 copies `noticeID` and `notAfter` from CNIS. If the check reports `tmch_error`,
 retry before committing to the registration. For a matched domain, add DS
 records after Claims registration.
+
+## Premium domains
+
+Enable **Premium domains** on the registry's TLD page only for a generic EPP
+registry that supports fee-1.0 or fee-0.9. Keep the usual price rows for each
+offered operation and term. The most specific TLD controls the fee version
+and percentage markup. Settings default to off, 1.0 and 0%.
+
+Send a normal `POST /v1/epp/domain.check` request with the following params.
+
+```json
+{"domains":["example.test"],"fee_operation":"create","years":1}
+```
+
+The defaults are `create` and one year. Use `renew`, `transfer` or `restore`
+to quote those operations. Restore is per operation. Availability refers to
+registration, so an already registered name can still return a renewal quote.
+
+For a premium result, show `result.domains[].premium.amount`, `currency` and
+the annual `renewal` amount when present. After approval pass its `token`
+as `params.premium_quote` on the corresponding write, including DNSSEC creates.
+The token binds the selling price to the account, registry, domain, operation,
+term and currency. Only registry fees are acknowledged upstream. Never supply
+`feeAmount` or `feeVersion` directly. On a price change, check again and use
+a new idempotency key after approval. A failed check or per-name `fee_error`
+does not establish a standard price.
+
+Test the registry's fee classes before enabling the TLD. Explicit `standard`,
+`normal`, `regular` and `default` use configured account prices. Other nonempty
+classes are priced as premium. Missing classes, missing fees and currency
+mismatches block the write. ONE sums fee lines for the requested term, adds
+the markup once and rounds half up to two decimal places.
+
+The storefront quotes one year and confirms other terms at checkout. To
+authorize an automatic premium renewal, review the annual fee on the domain
+page. Automatic renewal pauses if the approved price changes.

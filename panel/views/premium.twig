@@ -1,0 +1,15 @@
+{% extends 'layouts/app.twig' %}
+{% block content %}
+<div class="card card-body">
+  {% for name, price in prices %}
+    <p><span class="badge bg-yellow-lt">Premium</span> <strong>{{ name }}</strong>
+      · {{ price.operation|capitalize }}{% if price.years %} ({{ price.years }} {{ price.years == 1 ? 'year' : 'years' }}){% endif %}
+      · {{ price.amount }} {{ price.currency }}
+      {% if price.renewal %} · Annual renewal {{ price.renewal }} {{ price.currency }}{% endif %}</p>
+  {% else %}<p>Premium pricing has changed. Review the standard prices before continuing.</p>{% endfor %}
+  <p>{{ auto ? 'Automatic renewal requires this exact annual price. A change will require new approval.' : 'Confirm the original request, including any standard domains at their configured prices.' }}</p>
+  <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn btn-primary" name="confirm_premium" value="{{ confirmation }}">Confirm and continue</button>
+  </form>
+</div>
+{% endblock %}

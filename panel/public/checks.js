@@ -20,6 +20,13 @@
         cells[index][2].textContent = ['Queued', 'Processing', 'Pending'].includes(row.status) ? 'Checking…' : row.status;
         const reason = cells[index][3];
         reason.textContent = row.reason;
+        if (row.premium) {
+          const badge = document.createElement('span');
+          badge.className = 'badge bg-yellow-lt';
+          badge.textContent = 'Premium';
+          const {amount, currency, renewal} = row.premium;
+          reason.prepend(badge, ` ${amount} ${currency} · Annual renewal ${renewal} ${currency} `);
+        }
         if (typeof row.tmch_url === 'string' && row.tmch_url.startsWith('/tmch?check=')) {
           const notice = document.createElement('a');
           notice.href = row.tmch_url;
