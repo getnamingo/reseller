@@ -6,13 +6,17 @@
     {% if confirmed %}
       <p class="alert alert-success" role="status">Your email address has been verified for the current registration contact details.</p>
       <p>The registrar will process restoration of any validation-only suspension.</p>
-    {% else %}
+    {% elseif token %}
       <p>Confirm that this is your email address and that you received the registration contact verification request.</p>
       <form action="/validation" method="post">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="token" value="{{ token }}">
         <button class="btn btn-primary w-100" type="submit">Confirm email address</button>
       </form>
+    {% else %}
+      <p>For registrations that require email verification, we send a confirmation link to the registrant email address. Open the link and confirm that you received it.</p>
+      <p>We may ask you to verify again after a registration, transfer, or change to the registrant contact. Keep your registration details accurate and up to date in your account.</p>
+      <p class="mb-0">Domain owners can see the verification status on their domain's overview. If you cannot access the email address or the link has expired, contact support.</p>
     {% endif %}
   </div>
 </div>

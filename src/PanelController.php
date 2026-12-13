@@ -229,6 +229,27 @@ final class PanelController
                 if ($admin && (int) $this->user['role'] !== 0) { throw new ApiException(403, 'admin_required', 'Administrator access is required.'); }
                 return $this->contacts($request, $response, $admin, $match[2] ?? null, $input, $ip);
             }
+            if (preg_match('#^(/admin)?/domains/([a-f0-9-]{36})/([a-zA-Z0-9.-]+)/validation$#D', $path, $match)) {
+                $admin = ($match[1] ?? '') === '/admin';
+                if ($admin && (int)$this->user['role'] !== 0) {
+                    throw new ApiException(403, 'admin_required', 'Administrator access is required.');
+                }
+                if ($method !== 'GET') {
+                    throw new ApiException(405, 'method_not_allowed', 'Use GET to view verification status.');
+                }
+                $actor = $admin ? $this->user : array_replace($this->user, ['role' => 1]);
+                $domain = Domains::owned($this->pdo, $actor, $match[2], $match[3]);
+                $status = ValidationEpp::status($this->pdo, $domain);
+                if ($status === null) {
+                    throw new ApiException(404, 'validation_unavailable', 'Registration contact verification is unavailable for this domain.');
+                }
+                return $this->render($response->withHeader('Cache-Control', 'private, no-store'), 'validation_status.twig', [
+                    'title' => 'Registration contact verification',
+                    'domain' => $domain['object_name'],
+                    'domain_url' => substr($path, 0, -strlen('/validation')),
+                    'validation' => $status,
+                ]);
+            }
             if (preg_match('#^(/admin)?/domains(?:/([a-f0-9-]{36})/([a-zA-Z0-9.-]+))?$#D', $path, $match)) {
                 $admin = ($match[1] ?? '') === '/admin';
                 if ($admin && (int) $this->user['role'] !== 0) { throw new ApiException(403, 'admin_required', 'Administrator access is required.'); }
@@ -774,7 +795,8 @@ final class PanelController
         if ($post) {
             Auth::limitLogin($this->pdo, 'registration-validation:' . $ip);
         }
-        if (!ValidationEpp::validToken($token) || ($post && !ValidationEpp::confirmToken($this->pdo, $token))) {
+        if (($post || $token !== null) && (!ValidationEpp::validToken($token)
+            || ($post && !ValidationEpp::confirmToken($this->pdo, $token)))) {
             throw new ApiException(400, 'invalid_validation_link', 'This verification link is invalid or no longer current. Use your latest validation email or contact support.');
         }
         return $this->render($response, 'validation.twig', [
@@ -1098,6 +1120,7 @@ final class PanelController
             if ($domain['reseller_id'] === $this->user['id'] && DnsZones::usesRegistrarDns($domain, $info)) {
                 $data['dns_path'] = '/dns/' . $domain['registry_id'] . '/' . $domain['object_name'];
             }
+            $data['validation_available'] = ValidationEpp::status($this->pdo, $domain) !== null;
             return $this->render($response, 'domain.twig', $data);
         }
         return $this->render($response, 'domains.twig', $data + Domains::listing($this->pdo, $actor, $data['page']) + ['paginate' => true]);

@@ -1,0 +1,26 @@
+{% extends 'layouts/app.twig' %}
+{% block page_actions %}<a class="btn" href="{{ domain_url }}">Back to domain</a>{% endblock %}
+{% block content %}
+<div class="card card-body">
+  <h2 class="card-title">{{ domain }}</h2>
+  <dl class="mb-0">
+    <dt>Status</dt>
+    <dd>{{ {
+      awaiting_data: 'Waiting for complete registration data',
+      not_started: 'Verification has not started for the current contact',
+      pending: 'Waiting for email confirmation',
+      overdue: 'Email confirmation overdue',
+      suspended: 'Suspended pending verification',
+      verified: 'Verified'
+    }[validation.status] }}</dd>
+    {% if validation.deadline_at %}<dt>Deadline (UTC)</dt><dd>{{ validation.deadline_at }}</dd>{% endif %}
+    {% if validation.verified_at %}<dt>Verified (UTC)</dt><dd>{{ validation.verified_at }}</dd>{% endif %}
+    {% if validation.verification_method %}
+      <dt>Method</dt><dd>{{ validation.verification_method|replace({'_': ' '})|capitalize }}</dd>
+    {% endif %}
+  </dl>
+  {% if validation.status in ['pending', 'overdue', 'suspended'] %}
+    <p class="mt-3 mb-0">Use the confirmation link sent to the registrant email address.</p>
+  {% endif %}
+</div>
+{% endblock %}

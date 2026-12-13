@@ -314,7 +314,7 @@ try {
     check($stateStatus($deferred) === 'pending' && $stateStatus($missingCreation) === 'pending'
         && $stateStatus($changed) === 'pending' && $stateStatus($ambiguous) === 'pending'
         && $stateStatus($deleted) === 'pending' && $stateStatus($ccToken) === 'pending',
-        'Missing expiry or creation date, changed contact, ambiguous owner, deleted domain and ccTLD cannot be confirmed');
+        'Missing expiry or creation date, changed contact, ambiguous owner, deleted domain and an unenrolled ccTLD cannot be confirmed');
     check(!ValidationEpp::confirmToken($pdo,$token), 'Replay cannot verify an already verified or otherwise ineligible challenge');
     $pdo->exec("UPDATE one_registration_snapshots SET registrar_expires_at=UTC_TIMESTAMP(6)+INTERVAL 1 YEAR WHERE domain_name='deferred.com'");
     check(ValidationEpp::confirmToken($pdo,$token) && $stateStatus($deferred) === 'verified',
@@ -334,6 +334,29 @@ try {
     $pdo->exec("UPDATE domain_validation SET is_current=NULL, ended_at=UTC_TIMESTAMP(6) WHERE id=$origin");
     check(ValidationEpp::confirmToken($pdo,$token) && $stateStatus($member) === 'verified'
         && $stateStatus($origin) === 'pending', 'A superseded origin cannot itself verify, but a matching unresolved member can');
+
+    $pdo->prepare("INSERT INTO registry_tlds (registry_id, tld, contact_verification_at)
+        VALUES (?, 'co.uk', UTC_TIMESTAMP(6))")->execute([$registry]);
+    $cc = $makeState('verify.co.uk', false);
+    $pdo->exec("UPDATE one_registration_snapshots SET registrar_expires_at=NULL WHERE domain_name='verify.co.uk'");
+    $token = $cc . '.' . hash_hmac('sha256', "ONE-validation:{$cc}:{$key}:{$hash}", random_bytes(32));
+    $issue->execute([$key, hash('sha256', $token), $cc]);
+    $domain = ['registry_id' => $registry, 'object_name' => 'verify.co.uk', 'reseller_id' => $owner];
+    $status = ValidationEpp::status($pdo, $domain);
+    check($status['status'] === 'pending' && $status['deadline_at'] !== null
+        && array_keys($status) === ['status', 'deadline_at', 'verified_at', 'verification_method'],
+        'Enrolled ccTLD shows private pending status without an expiry, contact details or token');
+    check(ValidationEpp::status($pdo, array_replace($domain, ['reseller_id' => Util::uuid()])) === null
+        && ValidationEpp::status($pdo, array_replace($domain, ['object_name' => 'cc-token.uk'])) === null,
+        'No status is returned for another owner or an unenrolled suffix');
+    denied(fn () => ValidationEpp::queue($pdo, $cc, Util::uuid(), 'add', 'clientHold'),
+        'validation_domain_not_found', 'An enrolled ccTLD cannot queue a validation hold');
+    check(ValidationEpp::confirmToken($pdo, $token)
+        && ValidationEpp::status($pdo, $domain)['verification_method'] === 'email',
+        'An enrolled ccTLD can confirm a shared-format email token without expiry data');
+    $pdo->exec("UPDATE one_registration_snapshots SET registrant_email='changed@example.test' WHERE domain_name='verify.co.uk'");
+    check(ValidationEpp::status($pdo, $domain)['status'] === 'not_started',
+        'A changed contact does not display the previous contact’s verification');
 } finally {
     $admin->exec("DROP DATABASE `$db`");
 }

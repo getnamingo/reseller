@@ -691,3 +691,21 @@ ALTER TABLE support_tickets
     ALTER COLUMN notify_after SET DEFAULT CURRENT_TIMESTAMP(6);
 
 INSERT IGNORE INTO schema_migrations (version) VALUES ('021_support_ticket_metadata');
+
+-- An explicit ccTLD opt-in shares the private feed without extending escrow scope.
+ALTER TABLE registry_tlds
+    ADD COLUMN IF NOT EXISTS contact_verification_at DATETIME(6) NULL;
+
+CREATE VIEW IF NOT EXISTS one_validation_scope AS
+SELECT o.registry_id, o.object_name AS domain_name, o.reseller_id, o.job_id,
+       o.active, o.domain_state, (g.registry_id IS NOT NULL) AS enforce_validation,
+       c.contact_verification_at
+FROM object_ownership o
+LEFT JOIN registry_tlds g ON g.registry_id = o.registry_id
+    AND g.tld = SUBSTRING_INDEX(o.object_name, '.', -1) AND g.escrow_required = TRUE
+LEFT JOIN registry_tlds c ON c.registry_id = o.registry_id
+    AND c.tld = SUBSTRING(o.object_name, LOCATE('.', o.object_name) + 1)
+    AND c.enabled = 1 AND c.contact_verification_at IS NOT NULL
+WHERE o.object_type = 'domain' AND (g.registry_id IS NOT NULL OR c.registry_id IS NOT NULL);
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('022_registrant_verification');

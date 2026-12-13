@@ -3,6 +3,9 @@
 {% import _self as form %}
 {% block page_actions %}<a class="btn" href="{{ path }}">Back to domains</a><form class="d-inline" method="post" action="{{ url }}">{{ form.hidden(csrf, key, 'sync') }}<button class="btn btn-primary">Sync domain</button></form>{% endblock %}
 {% block content %}
+{% if validation_available %}
+  <p><a href="{{ url }}/validation">Registration contact verification</a></p>
+{% endif %}
 {% if dns_path is defined %}
   <nav class="nav nav-tabs mb-3" aria-label="Domain sections">
     <a class="nav-link active" href="{{ url }}" aria-current="page">Overview</a>

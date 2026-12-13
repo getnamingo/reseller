@@ -66,6 +66,53 @@ final class ValidationEpp
         return hash('sha256', json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     }
 
+    /** Safe status for an already-authorized domain. The feed and email token stay private. */
+    public static function status(PDO $pdo, array $domain): ?array
+    {
+        if (Config::get('PLATFORM_MODE') !== 'registrar') {
+            return null;
+        }
+        $row = PanelData::rows($pdo, "SELECT f.*, vs.enforce_validation, vs.job_id,
+                v.status, v.deadline_at, v.verified_at, v.verification_method,
+                v.verification_key, v.registrant_data_hash,
+                v.deadline_at <= UTC_TIMESTAMP(6) AS overdue,
+                EXISTS (SELECT 1 FROM registries other
+                    STRAIGHT_JOIN object_ownership other_domain ON other_domain.registry_id = other.id
+                        AND other_domain.object_type = 'domain' AND other_domain.object_name = vs.domain_name
+                    WHERE other.id <> vs.registry_id AND other_domain.active = 1
+                        AND other_domain.domain_state = 'active') AS ambiguous
+            FROM one_validation_scope vs
+            JOIN registries g ON g.id = vs.registry_id AND g.enabled = 1
+            LEFT JOIN one_registration_feed f ON f.registry_id = vs.registry_id
+                AND f.domain_name = vs.domain_name AND f.reseller_id = vs.reseller_id
+            LEFT JOIN domain_validation v ON v.backend = 'ONE' AND v.domain_id = f.automation_id
+                AND v.domain_name = f.domain_name AND v.is_current = 1
+            WHERE vs.registry_id = ? AND vs.domain_name = ? AND vs.reseller_id = ?
+                AND vs.active = 1 AND vs.domain_state = 'active'", [
+            $domain['registry_id'], $domain['object_name'], $domain['reseller_id'],
+        ])[0] ?? null;
+        if ($row === null) {
+            return null;
+        }
+        $hash = self::registrantHash($row);
+        $current = hash_equals((string)$row['registrant_data_hash'], $hash)
+            && hash_equals((string)$row['verification_key'], 'ONE:' . $domain['reseller_id'] . ':' . $hash);
+        $status = 'awaiting_data';
+        if (!$row['ambiguous'] && $row['job_id'] === null && $row['creation_date'] !== null
+            && (!(bool)$row['enforce_validation'] || $row['registrar_expires_at'] !== null)
+            && filter_var($row['registrant_email'], FILTER_VALIDATE_EMAIL)) {
+            $status = $current && $row['status'] !== 'inactive'
+                ? ((bool)$row['overdue'] && $row['status'] === 'pending' ? 'overdue' : $row['status'])
+                : 'not_started';
+        }
+        return [
+            'status' => $status,
+            'deadline_at' => in_array($status, ['pending', 'overdue', 'suspended'], true) ? $row['deadline_at'] : null,
+            'verified_at' => $status === 'verified' ? $row['verified_at'] : null,
+            'verification_method' => $status === 'verified' ? $row['verification_method'] : null,
+        ];
+    }
+
     public static function validToken(mixed $token): bool
     {
         return is_string($token) && preg_match('/^[1-9][0-9]{0,18}\.[0-9a-f]{64}$/D', $token) === 1;
@@ -96,14 +143,13 @@ final class ValidationEpp
             $rows = PanelData::rows($pdo, "SELECT v.id AS state_id, f.*
                 FROM domain_validation v
                 JOIN one_registration_feed f ON f.automation_id = v.domain_id AND f.domain_name = v.domain_name
-                JOIN object_ownership o ON o.registry_id = f.registry_id AND o.object_name = f.domain_name
-                    AND o.reseller_id = f.reseller_id AND o.object_type = 'domain'
-                JOIN registry_tlds t ON t.registry_id = o.registry_id AND t.tld = SUBSTRING_INDEX(o.object_name, '.', -1)
-                    AND t.escrow_required = TRUE
+                JOIN one_validation_scope vs ON vs.registry_id = f.registry_id AND vs.domain_name = f.domain_name
+                    AND vs.reseller_id = f.reseller_id
                 JOIN registries g ON g.id = f.registry_id AND g.enabled = 1
                 WHERE v.backend = 'ONE' AND v.is_current = 1 AND v.status IN ('pending', 'suspended')
                     AND v.verified_at IS NULL AND v.token_hash = ? AND v.verification_key = ? AND v.registrant_data_hash = ?
-                    AND o.active = 1 AND o.domain_state = 'active' AND f.registrar_expires_at IS NOT NULL
+                    AND vs.active = 1 AND vs.domain_state = 'active' AND vs.job_id IS NULL
+                    AND (vs.enforce_validation = 0 OR f.registrar_expires_at IS NOT NULL)
                     AND f.creation_date IS NOT NULL
                     AND NOT EXISTS (SELECT 1 FROM registries other
                         STRAIGHT_JOIN object_ownership other_domain
