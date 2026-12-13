@@ -97,7 +97,8 @@ final class DomainRenewals
                 WHERE registry_id = ? AND object_name = ? AND object_type = 'domain' AND reseller_id = ?")
                 ->execute([$value === 'default' ? null : $value, $premium['token'] ?? null, $domain['registry_id'], $domain['object_name'], $user['id']]);
             $pdo->prepare("UPDATE domain_renewal_cycles SET retry_at = NULL, failure_code = NULL, problem_notice_at = NULL
-                WHERE reseller_id = ? AND registry_id = ? AND domainname = ? AND job_id IS NULL AND failure_code = 'premium_approval_required'")
+                WHERE reseller_id = ? AND registry_id = ? AND domainname = ? AND job_id IS NULL
+                AND failure_code IN ('premium_approval_required', 'premium_reapproval_required')")
                 ->execute([$user['id'], $domain['registry_id'], $domain['object_name']]);
             Audit::record($pdo, $user['id'], 'domain.auto_renewal_override', 'domain', $domain['object_name'], $ip,
                 ['registry_id' => $domain['registry_id'], 'setting' => $value]);
@@ -252,12 +253,13 @@ final class DomainRenewals
         $enabled = self::preferenceSql();
         $join = self::joinCycle();
         $domains = PanelData::rows($this->pdo, "SELECT o.reseller_id, o.registry_id, o.object_name AS domainname,
-                o.domain_expires_on AS expires_on, o.approved_renewal, r.currency
+                o.domain_expires_on AS expires_on, o.approved_renewal, c.renewal_attempt, r.currency
             FROM object_ownership o JOIN resellers r ON r.id = o.reseller_id LEFT JOIN domain_renewal_cycles c ON {$join}
             WHERE o.object_type = 'domain' AND o.active = 1 AND o.domain_state = 'active' AND o.job_id IS NULL
             AND r.role = 1 AND r.status = 'active' AND {$enabled} = 1
             AND o.domain_expires_on BETWEEN UTC_DATE() AND UTC_DATE() + INTERVAL 7 DAY
             AND o.expiry_checked_at >= UTC_TIMESTAMP(6) - INTERVAL 1 DAY
+            AND COALESCE(c.failure_code, '') <> 'premium_reapproval_required'
             AND c.job_id IS NULL AND (c.retry_at IS NULL OR c.retry_at <= UTC_TIMESTAMP(6))
             AND " . self::NO_PANEL_OPERATION . "
             ORDER BY o.domain_expires_on, o.registry_id, o.object_name LIMIT " . self::BATCH);
@@ -275,8 +277,10 @@ final class DomainRenewals
                         throw new ApiException(409, 'premium_approval_required', 'Confirm the new renewal price on the domain page.');
                     }
                     [$price, $currency] = Ledger::price($this->pdo, $registry, $owner, 'domain.renew', $params, $domain['currency']);
+                    $key = self::cycleKey($domain);
+                    if (!empty($domain['renewal_attempt'])) { $key[] = (int) $domain['renewal_attempt']; }
                     $job = Ledger::createJob($this->pdo, $owner, $registry, 'domain.renew',
-                        'auto-renew-' . hash('sha256', Util::json(self::cycleKey($domain))), $params,
+                        'auto-renew-' . hash('sha256', Util::json($key)), $params,
                         ['amount' => $price, 'currency' => $currency, 'renewal_expiry' => $expiry]);
                     if (!$job['existing']) {
                         $this->log('automatic_renewal_queued', $domain, ['job_id' => $job['job_id']]);
@@ -374,7 +378,7 @@ final class DomainRenewals
             $message = $domain['failure_code'] === 'insufficient_funds'
                 ? 'Your wallet has insufficient funds. Add credit before expiry or renew the domain from the panel.'
                 : 'Namingo could not queue this renewal. Review the domain in the panel before it expires.';
-            if ($domain['failure_code'] === 'premium_approval_required') {
+            if (in_array($domain['failure_code'], ['premium_approval_required', 'premium_reapproval_required'], true)) {
                 $message = 'Open the domain in the panel to approve its annual renewal price or renew it manually before expiry.';
             }
             $this->notice($domain, 'problem_notice_at', 'Automatic renewal postponed', $message);

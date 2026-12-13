@@ -208,7 +208,8 @@ final class EppWorker
             // Commit ownership and funds before another registry command can execute.
             if ($retryAfter === null) {
                 try {
-                    Ledger::completeJob($pdo, $jobId, $status, $result, $eppCode);
+                    Ledger::completeJob($pdo, $jobId, $status, $result, $eppCode,
+                        renewalNotSent: isset($request['renewal_expiry']) && !$commandAttempted);
                     if ($status === 'succeeded' && isset($config['login']['clID'])) {
                         Lifecycle::observeFollowup($pdo, $job, $result, $config['login']['clID']);
                     }

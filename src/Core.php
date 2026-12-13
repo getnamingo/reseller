@@ -1059,7 +1059,7 @@ final class Ledger
         }
     }
 
-    public static function completeJob(PDO $pdo, string $jobId, string $status, array $result, ?int $eppCode, bool $reconcile = false): void
+    public static function completeJob(PDO $pdo, string $jobId, string $status, array $result, ?int $eppCode, bool $reconcile = false, bool $renewalNotSent = false): void
     {
         if (!in_array($status, ['succeeded', 'rejected', 'unknown', 'pending'], true)) {
             throw new RuntimeException('Invalid final job status.');
@@ -1108,6 +1108,13 @@ final class Ledger
                     }
                     self::entry($pdo, $job['reseller_id'], $jobId, null, 'release', $job['price'], '-' . $job['price'], $job['currency'], 'Release for ' . $job['command']);
                 }
+            }
+
+            // Release only a confirmed pre-write price refusal, atomically with the wallet hold.
+            if ($renewalNotSent && $job['command'] === 'domain.renew' && $job['status'] === 'processing'
+                && $status === 'rejected' && ($result['error'] ?? null) === 'price_changed') {
+                $pdo->prepare("UPDATE domain_renewal_cycles SET job_id = NULL, renewal_attempt = renewal_attempt + 1,
+                    failure_code = 'premium_reapproval_required', problem_notice_at = NULL WHERE job_id = ?")->execute([$jobId]);
             }
 
             $updateJob = $pdo->prepare(

@@ -731,4 +731,5 @@ ALTER TABLE registry_tlds
     ADD COLUMN IF NOT EXISTS premium_markup DECIMAL(6,2) UNSIGNED NOT NULL DEFAULT 0;
 ALTER TABLE public_domain_checks ADD COLUMN IF NOT EXISTS premium_json TEXT NULL;
 ALTER TABLE object_ownership ADD COLUMN IF NOT EXISTS approved_renewal VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NULL;
+ALTER TABLE domain_renewal_cycles ADD COLUMN IF NOT EXISTS renewal_attempt INT UNSIGNED NOT NULL DEFAULT 0;
 INSERT IGNORE INTO schema_migrations (version) VALUES ('025_premium_domains');
