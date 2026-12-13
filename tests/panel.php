@@ -160,6 +160,7 @@ try {
     }
     $panel = new PanelController($pdo, $view, $api);
     verify(request('/')->getStatusCode() === 303, 'Guest redirects to login');
+    verify(request('/admin/mosapi')->getHeaderLine('Location') === '/login', 'Guest cannot open the MoSAPI monitor');
     verify(request('/login')->getStatusCode() === 200, 'Login page renders');
     verify(request('/login', 'POST', ['username' => 'reseller-a', 'password' => $password], false)->getStatusCode() === 403, 'Login CSRF enforced');
     verify(request('/login', 'POST', ['username' => 'reseller-a', 'password' => $password], true, 'https://attacker.invalid')->getStatusCode() === 403, 'Cross-origin login blocked');
@@ -438,6 +439,23 @@ try {
 
 
     login('administrator', $password);
+    $previousMode = $_ENV['PLATFORM_MODE'] ?? getenv('PLATFORM_MODE');
+    $_ENV['PLATFORM_MODE'] = 'reseller';
+    $_ENV['MOSAPI_ENABLED'] = '1';
+    verify(request('/admin/mosapi')->getStatusCode() === 404, 'MoSAPI is unavailable in reseller mode');
+    $_ENV['PLATFORM_MODE'] = 'registrar';
+    $_ENV['MOSAPI_ENABLED'] = '0';
+    verify(request('/admin/mosapi')->getStatusCode() === 404, 'MoSAPI is unavailable when disabled');
+    $_ENV['MOSAPI_ENABLED'] = '1';
+    verify(request('/admin/mosapi', 'POST', [], false)->getStatusCode() === 403, 'MoSAPI refresh requires CSRF');
+    $_ENV['MOSAPI_IANA_ID'] = '';
+    verify(request('/admin/mosapi')->getStatusCode() === 503, 'Registrar admin reaches the MoSAPI configuration check');
+    $pdo->prepare('UPDATE resellers SET role = 1 WHERE id = ?')->execute([$rootUser]);
+    verify(request('/admin/mosapi')->getStatusCode() === 403, 'Only administrators can open the enabled MoSAPI monitor');
+    $pdo->prepare('UPDATE resellers SET role = 0 WHERE id = ?')->execute([$rootUser]);
+    unset($_ENV['MOSAPI_ENABLED'], $_ENV['MOSAPI_IANA_ID']);
+    if ($previousMode === false) { unset($_ENV['PLATFORM_MODE']); }
+    else { $_ENV['PLATFORM_MODE'] = $previousMode; }
     $accountPage = request('/admin/resellers/' . $a);
     verify($accountPage->getStatusCode() === 200 && str_contains(body($accountPage), 'name="username" value="reseller-a"') && str_contains(body($accountPage), 'name="address"'), 'Account editor preloads username and general details');
     verify(request('/admin/resellers/' . $a, 'POST', ['company' => 'Example'], false)->getStatusCode() === 403, 'Account editing requires CSRF');

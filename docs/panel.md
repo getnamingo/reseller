@@ -835,3 +835,30 @@ single-domain check to retrieve its notice. `/tmch` explains the process.
 Tembo's Claims create command does not include DNSSEC records. For a matched
 name, add DS records after registration. Verify the registry's launch extension,
 CNIS credentials and notice display in OT&E before enabling production Claims.
+
+### ICANN MoSAPI Monitor
+
+In registrar mode, set the following in the panel's `.env` file and open
+**System → MoSAPI Monitor**. The page is available to administrators.
+
+```dotenv
+MOSAPI_ENABLED=1
+MOSAPI_IANA_ID=123
+MOSAPI_USERNAME=
+MOSAPI_PASSWORD=
+MOSAPI_SOURCE_IP=
+MOSAPI_TIMEOUT=10
+MOSAPI_CACHE_TTL=290
+MOSAPI_SHOW_DOMAINS=0
+```
+
+Enter your IANA registrar ID and ICANN MoSAPI credentials. The monitor uses
+MoSAPI v2 at `https://mosapi.icann.org/rr/<IANA ID>`. Ensure the panel's outbound
+IP is permitted by ICANN. If the host has multiple outbound interfaces, set
+`MOSAPI_SOURCE_IP` to the local IPv4 or IPv6 address to bind to.
+
+`MOSAPI_TIMEOUT` is the timeout per upstream request in seconds (1 to 15).
+Reports are cached in the administrator's session for `MOSAPI_CACHE_TTL` seconds
+(0 disables caching). **Refresh now** fetches a fresh report. Set
+`MOSAPI_SHOW_DOMAINS=1` to include the domains returned with METRICA reports.
+The monitor reports ICANN data when the page is opened or refreshed.

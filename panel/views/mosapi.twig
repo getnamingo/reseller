@@ -1,0 +1,64 @@
+{# Adapted from Namingo Registrar's Apache-2.0 FOSSBilling Mosapimonitor module. #}
+{% extends 'layouts/app.twig' %}
+{% block page_actions %}
+<form method="post" action="/admin/mosapi">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="btn btn-primary">Refresh now</button>
+</form>
+{% endblock %}
+{% block content %}
+<p class="text-secondary">Registrar IANA ID {{ monitor.iana_id }} · Fetched {{ monitor.fetched_at|date('Y-m-d H:i:s', 'UTC') }} UTC{% if monitor.cached %} (cached){% endif %}</p>
+
+<section class="card mb-3">
+  <div class="card-header"><h2 class="card-title">Registrar monitoring state</h2></div>
+  {% if monitor.state %}
+    <div class="card-body">
+      <strong>{{ monitor.state.status ?? 'Unknown' }}</strong>
+      {% if monitor.state.lastUpdateApiDatabase is not null %}
+        · ICANN updated {{ monitor.state.lastUpdateApiDatabase|date('Y-m-d H:i:s', 'UTC') }} UTC
+      {% endif %}
+    </div>
+    <div class="table-responsive"><table class="table card-table table-vcenter">
+      <thead><tr><th>Service</th><th>Status</th><th>Emergency threshold</th><th>Incidents (UTC)</th></tr></thead>
+      <tbody>
+      {% for name, service in monitor.state.testedServices %}
+        <tr><td>{{ name }}</td><td>{{ service.status ?? 'Unknown' }}</td>
+          <td>{{ service.emergencyThreshold is not null ? service.emergencyThreshold ~ '%' : '—' }}</td>
+          <td>{% for incident in service.incidents %}
+            <div class="mb-1">
+              <strong>{{ incident.incidentID ?? '—' }}</strong> · {{ incident.state ?? 'Unknown' }}{% if incident.falsePositive %} · False positive{% endif %}
+              {% if incident.startTime is not null %}<div>Started {{ incident.startTime|date('Y-m-d H:i:s', 'UTC') }}</div>{% endif %}
+              {% if incident.endTime is not null %}<div>Ended {{ incident.endTime|date('Y-m-d H:i:s', 'UTC') }}</div>{% endif %}
+            </div>
+          {% else %}—{% endfor %}</td>
+        </tr>
+      {% else %}<tr><td colspan="4">ICANN returned no tested services.</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+  {% else %}
+    <div class="card-body">{{ monitor.errors.state ?? 'ICANN has no monitoring state for this registrar.' }}</div>
+  {% endif %}
+</section>
+
+<section class="card">
+  <div class="card-header"><h2 class="card-title">Latest METRICA report</h2></div>
+  {% if monitor.metrica %}
+    <div class="card-body">Report date {{ monitor.metrica.domainListDate ?? '—' }} · Unique abuse domains {{ monitor.metrica.uniqueAbuseDomains ?? '—' }}</div>
+    <div class="table-responsive"><table class="table card-table table-vcenter">
+      <thead><tr><th>Threat type</th><th>Count</th>{% if monitor.show_domains %}<th>Reported domains</th>{% endif %}</tr></thead>
+      <tbody>
+      {% for entry in monitor.metrica.domainListData %}
+        <tr><td>{{ entry.threatType ?? 'Unknown' }}</td>
+          <td>{{ entry.count is null ? '—' : (entry.count < 0 ? 'Not monitored' : entry.count) }}</td>
+          {% if monitor.show_domains %}
+            <td>{% if entry.domains %}<details><summary>Show domains</summary>{% for name in entry.domains %}<div>{{ name }}</div>{% endfor %}</details>{% else %}—{% endif %}</td>
+          {% endif %}
+        </tr>
+      {% else %}<tr><td colspan="{{ monitor.show_domains ? 3 : 2 }}">ICANN returned no threat types.</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+  {% else %}
+    <div class="card-body">{{ monitor.errors.metrica ?? 'ICANN has no METRICA report for this registrar.' }}</div>
+  {% endif %}
+</section>
+{% endblock %}
