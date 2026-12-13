@@ -781,3 +781,32 @@ The normal installer and upgrader install the PHP 8.5 GMP extension required by
 Cardo. The upgrader appends missing DNS environment defaults after backing up the
 installation and preserves existing values. Migration `011_dns_hosting` creates
 the zone and record tables when the normal schema migration runs.
+
+### Registration contact verification
+
+The public `/validation?token=...` link opens the existing confirmation form.
+Confirmation requires a POST and records verification for the current contact.
+Use Registrar's existing ONE validation job and configure
+`ONE_VALIDATION_URL` with the full HTTPS URL of this panel's `/validation` page.
+Customers and administrators can open **Registration contact verification**
+from a domain's overview to see its status, deadline and verification date.
+Customers can only see the status of their own domains.
+
+The public `/validation` page also explains the email verification procedure
+when opened without a link.
+
+Migration `022_registrant_verification` enables opt-in email verification for
+ccTLDs in registrar mode. Enable an exact registered suffix such as `de` or
+`co.uk` on its registry using ONE's existing CLI:
+
+```sh
+php bin/manage.php tld:verify-contacts REGISTRY_UUID de enabled
+```
+
+The current ONE registration feed supplies the contact and registration date.
+The matching Registrar update requires `SELECT` on
+`namingo_api.one_validation_scope` for its automation account. It issues and
+tracks the same email challenges for opted-in ccTLDs. Existing gTLD
+suspension and restoration rules continue to apply to their own scope.
+ccTLDs use email verification and reminders. Review each registry's
+requirements for additional checks, deadlines, and enforcement.

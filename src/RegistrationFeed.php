@@ -34,9 +34,8 @@ final class RegistrationFeed
         'registrant_state', 'registrant_postal_code', 'registrant_country', 'registrant_phone', 'registrant_email',
     ];
 
-    // Match the scope used by Registrar's escrow, reminder and transfer drivers.
-    private const SCOPE = "JOIN registry_tlds t ON t.registry_id = o.registry_id
-        AND t.tld = SUBSTRING_INDEX(o.object_name, '.', -1) AND t.escrow_required = TRUE";
+    private const SCOPE = "JOIN one_validation_scope vs ON vs.registry_id = o.registry_id
+        AND vs.domain_name = o.object_name AND vs.reseller_id = o.reseller_id";
 
     public static function markScope(PDO $pdo, ?string $registry = null): void
     {
@@ -269,8 +268,8 @@ final class RegistrationFeed
             JOIN one_registration_snapshots f ON f.registry_id = o.registry_id
                 AND f.domain_name = o.object_name AND f.reseller_id = o.reseller_id
             SET {$sets}, f.registrar_expires_at = COALESCE(f.registrar_expires_at, ?),
-                o.domain_expires_on = COALESCE(?, o.domain_expires_on),
-                o.expiry_checked_at = IF(? IS NULL, o.expiry_checked_at, UTC_TIMESTAMP(6))
+                o.domain_expires_on = IF(vs.enforce_validation, COALESCE(?, o.domain_expires_on), o.domain_expires_on),
+                o.expiry_checked_at = IF(vs.enforce_validation AND ? IS NOT NULL, UTC_TIMESTAMP(6), o.expiry_checked_at)
             WHERE f.automation_id = ? AND o.object_type = 'domain' AND o.active = 1 AND o.job_id IS NULL")
             ->execute([...array_values($values), $expiry?->format('Y-m-d H:i:s.u'),
                 $expiry?->format('Y-m-d'), $expiry?->format('Y-m-d'), $id]);

@@ -64,6 +64,7 @@ Namingo Reseller EPP API management
   php bin/manage.php registry:revoke RESELLER_UUID REGISTRY_UUID
   php bin/manage.php tld:add REGISTRY_UUID TLD
   php bin/manage.php tld:status REGISTRY_UUID TLD enabled|disabled
+  php bin/manage.php tld:verify-contacts REGISTRY_UUID TLD enabled|disabled
   php bin/manage.php tld:delete REGISTRY_UUID TLD
   php bin/manage.php tld:grant RESELLER_UUID REGISTRY_UUID TLD
   php bin/manage.php tld:revoke RESELLER_UUID REGISTRY_UUID TLD
@@ -274,6 +275,25 @@ try {
             RegistrationFeed::markScope($pdo, $registryId);
             Audit::record($pdo, null, 'admin.tld_saved', 'registry', $registryId, null, ['tld' => $tld, 'state' => $state]);
             echo "TLD saved.\n";
+            break;
+
+        case 'tld:verify-contacts':
+            $registry = $uuid($arg(2, 'REGISTRY_UUID'), 'REGISTRY_UUID');
+            $tld = Access::tld($arg(3, 'TLD'));
+            $state = $arg(4, 'enabled|disabled');
+            if (Config::get('PLATFORM_MODE') !== 'registrar' || !in_array($state, ['enabled', 'disabled'], true)) {
+                throw new RuntimeException('Contact verification requires registrar mode and an enabled or disabled state.');
+            }
+            $stmt = $pdo->prepare('SELECT 1 FROM registry_tlds WHERE registry_id = ? AND tld = ?');
+            $stmt->execute([$registry, $tld]);
+            if (!$stmt->fetchColumn()) {
+                throw new RuntimeException('Registry TLD was not found.');
+            }
+            $pdo->prepare('UPDATE registry_tlds
+                SET contact_verification_at = IF(?, COALESCE(contact_verification_at, UTC_TIMESTAMP(6)), NULL)
+                WHERE registry_id = ? AND tld = ?')->execute([(int)($state === 'enabled'), $registry, $tld]);
+            Audit::record($pdo, null, 'admin.tld_contact_verification', 'registry', $registry, null, ['tld' => $tld, 'state' => $state]);
+            echo "Contact verification scope updated.\n";
             break;
 
         case 'tld:grant':
