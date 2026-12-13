@@ -1,6 +1,6 @@
 {% extends 'layouts/app.twig' %}
 {% block content %}
-<div class="text-center mb-4"><h1 class="h2">Namingo</h1><p class="text-secondary">{{ labels.panel }}</p></div>
+<div class="text-center mb-4"><h1 class="mb-2">{% include 'partials/logo.twig' %}</h1><p class="text-secondary">{{ labels.panel }}</p></div>
 <div class="card card-md"><div class="card-body">
   <h2 class="h2 text-center mb-4">Sign in</h2>
   <form action="/login" method="post">
