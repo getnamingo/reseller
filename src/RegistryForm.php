@@ -25,6 +25,25 @@ final class RegistryForm
     private const OBJECTS = ['urn:ietf:params:xml:ns:domain-1.0','urn:ietf:params:xml:ns:contact-1.0','urn:ietf:params:xml:ns:host-1.0'];
     private const EXTENSIONS = ['urn:ietf:params:xml:ns:secDNS-1.1','urn:ietf:params:xml:ns:rgp-1.0'];
 
+    public static function profiles(): array
+    {
+        $names = [
+            'generic' => 'Generic RFC EPP', 'FR' => 'AFNIC (.fr)', 'SI' => 'ARNES (.si)',
+            'HR' => 'CARNET (.hr)', 'GE' => 'Caucasus Online (.ge)', 'LT' => 'DOMREG (.lt)',
+            'EU' => 'EURid (.eu)', 'GR' => 'FORTH-ICS (.gr, .ελ)', 'FRED' => 'FRED (.cz and others)',
+            'HK' => 'HKIRC (.hk)', 'UA' => 'Hostmaster (.ua)', 'SE' => 'IIS (.se, .nu)',
+            'EE' => 'Internet.ee (.ee)', 'IS' => 'ISNIC (.is)', 'PL' => 'NASK (.pl)',
+            'MX' => 'NIC Mexico (.mx)', 'LV' => 'NIC.LV (.lv)', 'NO' => 'NORID (.no)',
+            'PT' => '.PT (.pt)', 'IT' => 'Registro.it (.it)', 'RO' => 'RoTLD (.ro)',
+            'FI' => 'Traficom (.fi)', 'VRSN' => 'Verisign (.com, .net and others)',
+        ];
+        $profiles = [];
+        foreach (CommandCatalog::profiles() as $code) {
+            $profiles[$code] = $names[$code] ?? $code;
+        }
+        return $profiles;
+    }
+
     public static function fields(?array $config = null): array
     {
         $connection = $config['connection'] ?? []; $login = $config['login'] ?? [];
