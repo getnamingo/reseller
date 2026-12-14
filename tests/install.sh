@@ -61,7 +61,8 @@ check test "$(grep -Fc 'tls internal' "$work/Caddyfile.dev")" = 2
 check grep -Fxq 'api.lab.test {' "$work/Caddyfile.dev"
 check grep -Fxq 'panel {' "$work/Caddyfile.dev"
 check grep -Fxq '        env HTTPS on' "$work/Caddyfile.dev"
-check test "$(bash "$root/deploy/install.sh" --help | head -n 1)" = 'Usage: sudo bash deploy/install.sh [local] [--dev]'
+check test "$(choose_platform_mode 1)" = registrar
+check test "$(bash "$root/deploy/install.sh" --help | head -n 1)" = 'Usage: sudo bash deploy/install.sh [local] [--dev] [--registrar]'
 check bash -n "$root/deploy/install.sh"
 check grep -Fxq 'INVOICING_ENABLED=0' "$work/app.env"
 check grep -Fxq 'DATA_DIRECTORY=/var/lib/namingo-api/data' "$work/app.env"

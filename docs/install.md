@@ -34,6 +34,8 @@ The installer hides the password as you type. The API and panel share that passw
 and the installer keeps it off the command line. Run the installer in an interactive
 terminal.
 
+Pass `--registrar` to `deploy/install.sh` to select registrar mode without the mode prompt (used by the Namingo Registrar entry point). Pass `--registrar` to `deploy/upgrade.sh` to require an existing registrar-mode installation; it never converts a reseller installation. Both flags work with `local`.
+
 Set `PLATFORM_MODE=registrar` in `.env` for direct customer branding or
 `PLATFORM_MODE=reseller` for reseller branding. The same setting applies to manual
 installations. The panel defaults to reseller branding if the setting is missing,

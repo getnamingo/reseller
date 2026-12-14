@@ -8,6 +8,7 @@ if [[ ${1:-} == scenario ]]; then
   source "$root/deploy/$script.sh"
   export TMPDIR=$work
   bootstrap_require_root() { :; }
+  confirm_license() { :; }
   apt-get() { printf 'apt %s\n' "$*" >>"$work/packages"; }
   git() {
     [[ $1 == clone && $2 == --depth && $3 == 1 && $4 == --single-branch && $5 == --branch && $6 == main && $7 == https://github.com/getnamingo/reseller.git ]]
@@ -20,7 +21,13 @@ if [[ ${1:-} == scenario ]]; then
     cat >"$dest/deploy/$script.sh" <<'CHILD'
 #!/usr/bin/env bash
 set -eu
-[[ $# == 1 && $1 == --from-checkout ]]
+[[ $1 == --from-checkout ]]; shift
+if [[ $BOOTSTRAP_TEST_SCRIPT == install ]]; then [[ $1 == --license-accepted ]]; shift; fi
+if [[ $BOOTSTRAP_TEST_SCENARIO == registrar ]]; then
+  [[ $# == 1 && $1 == --registrar ]]
+else
+  [[ $# == 0 ]]
+fi
 printf 'child\n' >>"$BOOTSTRAP_TEST_WORK/log"
 case "$BOOTSTRAP_TEST_SCENARIO" in
   child-failure) exit 23 ;;
@@ -28,8 +35,8 @@ case "$BOOTSTRAP_TEST_SCENARIO" in
 esac
 CHILD
   }
-  export BOOTSTRAP_TEST_WORK=$work BOOTSTRAP_TEST_SCENARIO=$scenario
-  bootstrap
+  export BOOTSTRAP_TEST_WORK=$work BOOTSTRAP_TEST_SCENARIO=$scenario BOOTSTRAP_TEST_SCRIPT=$script
+  if [[ $scenario == registrar ]]; then bootstrap --registrar; else bootstrap; fi
   exit
 fi
 
@@ -40,7 +47,7 @@ check() { "$@" || { printf 'FAIL: %s\n' "$*" >&2; exit 1; }; checks=$((checks + 
 for script in install upgrade; do
   check bash -n "$root/deploy/$script.sh"
   check bash "$root/deploy/$script.sh" --help
-  for scenario in success child-failure clone-failure incomplete signal; do
+  for scenario in success registrar child-failure clone-failure incomplete signal; do
     dir=$work/$script-$scenario
     mkdir "$dir"
     set +e
@@ -48,7 +55,7 @@ for script in install upgrade; do
     status=$?
     set -e
     case $scenario in
-      success) check test "$status" = 0 ;;
+      success|registrar) check test "$status" = 0 ;;
       child-failure) check test "$status" = 23 ;;
       clone-failure) check test "$status" = 17 ;;
       incomplete) check test "$status" != 0 ;;
