@@ -131,11 +131,29 @@ confirm_license() {
     || fail 'License terms not accepted; installation cancelled before making changes.'
 }
 
+choose_platform_mode() {
+  local platform_mode
+  if [[ ${1:-0} == 1 ]]; then
+    printf '%s\n' registrar
+    return
+  fi
+  while true; do
+    printf 'Platform mode (reseller or registrar) [reseller]: ' >&3
+    IFS= read -r platform_mode <&3 || fail 'Could not read platform mode.'
+    platform_mode=${platform_mode:-reseller}
+    case $platform_mode in
+      reseller|registrar) printf '%s\n' "$platform_mode"; return ;;
+    esac
+    printf 'Enter reseller or registrar.\n' >&3
+  done
+}
+
 main() {
-  local dev=0 license_accepted=0
+  local dev=0 license_accepted=0 registrar_only=0
   while (($#)); do
     case $1 in
       --dev) dev=1 ;;
+      --registrar) registrar_only=1 ;;
       --license-accepted) license_accepted=1 ;;
       *) fail 'Unknown argument. Use --help.' ;;
     esac
@@ -163,15 +181,7 @@ main() {
     confirm_license
   fi
   local panel_host api_host admin_name currency platform_mode answer
-  while true; do
-    printf 'Platform mode (reseller or registrar) [reseller]: ' >&3
-    IFS= read -r platform_mode <&3 || fail 'Could not read platform mode.'
-    platform_mode=${platform_mode:-reseller}
-    case $platform_mode in
-      reseller|registrar) break ;;
-    esac
-    printf 'Enter reseller or registrar.\n' >&3
-  done
+  platform_mode=$(choose_platform_mode "$registrar_only")
   panel_host=$(ask_hostname 'Panel hostname' '' "$dev")
   while true; do
     api_host=$(ask_hostname 'API hostname' "api.${panel_host#panel.}" "$dev")
@@ -327,15 +337,16 @@ bootstrap_require_root() { [[ $EUID -eq 0 ]] || fail 'Run this install as root.'
 
 bootstrap() (
   if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-    printf 'Usage: sudo bash deploy/install.sh [local] [--dev]\n--dev uses Caddy internal HTTPS for private hostnames.\nDownloads current main, or uses reseller-main.zip beside this script with local. Temporary source is removed afterward.\n'
+    printf 'Usage: sudo bash deploy/install.sh [local] [--dev] [--registrar]\n--registrar selects registrar mode without asking.\n--dev uses Caddy internal HTTPS for private hostnames.\nDownloads current main, or uses reseller-main.zip beside this script with local. Temporary source is removed afterward.\n'
     exit 0
   fi
   local use_archive=0 arg
-  local -a dev_args=()
+  local -a dev_args=() registrar_args=()
   for arg in "$@"; do
     case $arg in
       local) [[ $use_archive == 0 ]] || fail 'Duplicate local argument.'; use_archive=1 ;;
       --dev) [[ ${#dev_args[@]} == 0 ]] || fail 'Duplicate --dev argument.'; dev_args=(--dev) ;;
+      --registrar) [[ ${#registrar_args[@]} == 0 ]] || fail 'Duplicate --registrar argument.'; registrar_args=(--registrar) ;;
       *) fail 'Unknown argument. Use --help.' ;;
     esac
   done
@@ -370,7 +381,7 @@ bootstrap() (
   fi
   [[ -f $checkout/deploy/install.sh && -f $checkout/composer.lock ]] \
     || fail 'Source is incomplete; local ZIPs must contain reseller-main/deploy/install.sh and reseller-main/composer.lock.'
-  bash "$checkout/deploy/install.sh" --from-checkout --license-accepted "${dev_args[@]}"
+  bash "$checkout/deploy/install.sh" --from-checkout --license-accepted "${dev_args[@]}" "${registrar_args[@]}"
 )
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

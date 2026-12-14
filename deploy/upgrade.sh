@@ -141,6 +141,8 @@ main() {
     printf 'Usage: sudo bash deploy/upgrade.sh\nUpgrades the standard local installer layout from the downloaded checkout.\n'
     return
   fi
+  local registrar_only=0
+  if [[ ${1:-} == --registrar ]]; then registrar_only=1; shift; fi
   [[ $# == 0 ]] || fail 'Unknown argument. Use --help.'
   [[ $EUID -eq 0 ]] || fail 'Run this upgrade as root.'
   [[ -d /run/systemd/system ]] || fail 'A booted systemd host is required.'
@@ -163,11 +165,14 @@ main() {
   runuser -u namingo-api -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/php8.5 -r '
     require $argv[1]."/vendor/autoload.php";
     \Namingo\ResellerApi\Config::load($argv[1]);
+    if ($argv[2] === "1" && strtolower(\Namingo\ResellerApi\Config::get("PLATFORM_MODE", "reseller")) !== "registrar") {
+      fwrite(STDERR,"Expected an existing registrar-mode installation; refusing to switch its mode.\n"); exit(1);
+    }
     foreach (["DB_HOST"=>"127.0.0.1", "DB_PORT"=>"3306", "DB_NAME"=>"namingo_api", "DB_USER"=>"namingo_api", "DB_SOCKET"=>"", "API_HOST"=>"127.0.0.1", "API_PORT"=>"9501"] as $key=>$expected) {
       if (\Namingo\ResellerApi\Config::get($key, $expected) !== $expected) { fwrite(STDERR,"Custom $key: use the manual upgrade steps.\n"); exit(1); }
     }
     \Namingo\ResellerApi\Db::pdo()->query("SELECT 1 FROM schema_migrations LIMIT 1");
-  ' "$APP_DIR"
+  ' "$APP_DIR" "$registrar_only"
   db_root -e 'SELECT 1 FROM namingo_api.schema_migrations LIMIT 1' >/dev/null
 
   apt-get update
@@ -190,12 +195,20 @@ bootstrap_require_root() { [[ $EUID -eq 0 ]] || fail 'Run this upgrade as root.'
 
 bootstrap() (
   if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-    printf 'Usage: sudo bash deploy/upgrade.sh [local]\nDownloads current main, or uses reseller-main.zip beside this script with local. Temporary source is removed afterward.\n'
+    printf 'Usage: sudo bash deploy/upgrade.sh [local] [--registrar]\n--registrar requires an existing registrar-mode installation.\nDownloads current main, or uses reseller-main.zip beside this script with local. Temporary source is removed afterward.\n'
     exit 0
   fi
-  [[ $# == 0 || ( $# == 1 && ${1:-} == local ) ]] || fail 'Unknown argument. Use --help.'
+  local use_archive=0 arg
+  local -a registrar_args=()
+  for arg in "$@"; do
+    case $arg in
+      local) [[ $use_archive == 0 ]] || fail 'Duplicate local argument.'; use_archive=1 ;;
+      --registrar) [[ ${#registrar_args[@]} == 0 ]] || fail 'Duplicate --registrar argument.'; registrar_args=(--registrar) ;;
+      *) fail 'Unknown argument. Use --help.' ;;
+    esac
+  done
   bootstrap_require_root
-  if [[ ${1:-} == local ]]; then
+  if [[ $use_archive == 1 ]]; then
     [[ -f ${BASH_SOURCE[0]} ]] || fail 'Local mode requires a saved script file beside reseller-main.zip.'
     archive_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
     archive=$archive_dir/reseller-main.zip
@@ -215,7 +228,7 @@ bootstrap() (
   trap 'rm -rf -- "$bootstrap_dir"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  if [[ ${1:-} == local ]]; then
+  if [[ $use_archive == 1 ]]; then
     unzip -q "$archive" -d "$bootstrap_dir"
     checkout=$bootstrap_dir/reseller-main
   else
@@ -224,7 +237,7 @@ bootstrap() (
   fi
   [[ -f $checkout/deploy/upgrade.sh && -f $checkout/composer.lock ]] \
     || fail 'Source is incomplete; local ZIPs must contain reseller-main/deploy/upgrade.sh and reseller-main/composer.lock.'
-  bash "$checkout/deploy/upgrade.sh" --from-checkout
+  bash "$checkout/deploy/upgrade.sh" --from-checkout "${registrar_args[@]}"
 )
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
