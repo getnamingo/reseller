@@ -260,10 +260,12 @@ final class Db
 
     public static function pdo(): PDO
     {
-        if (self::$pdo instanceof PDO) {
-            return self::$pdo;
-        }
+        return self::$pdo ??= self::connect();
+    }
 
+    /** A dedicated connection for callers that cannot share the worker's PDO state. */
+    public static function connect(): PDO
+    {
         $socket = Config::get('DB_SOCKET');
         $dbHost = Config::get('DB_HOST', '127.0.0.1') ?? '127.0.0.1';
         $dsn = $socket !== null
@@ -289,10 +291,10 @@ final class Db
             }
         }
 
-        self::$pdo = new PDO($dsn, Config::required('DB_USER'), Config::required('DB_PASSWORD'), $options);
-        self::$pdo->exec("SET SESSION time_zone = '+00:00'");
-        self::$pdo->exec("SET SESSION sql_mode = 'STRICT_ALL_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'");
-        return self::$pdo;
+        $pdo = new PDO($dsn, Config::required('DB_USER'), Config::required('DB_PASSWORD'), $options);
+        $pdo->exec("SET SESSION time_zone = '+00:00'");
+        $pdo->exec("SET SESSION sql_mode = 'STRICT_ALL_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'");
+        return $pdo;
     }
 }
 

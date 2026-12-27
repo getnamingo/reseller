@@ -17,7 +17,7 @@
 
 declare(strict_types=1);
 
-use Namingo\ResellerApi\{Ledger, Lifecycle, RegistrationFeed, Util};
+use Namingo\ResellerApi\{ApiException, EscrowExport, Ledger, Lifecycle, RegistrationFeed, Util};
 
 $root = dirname(__DIR__);
 require $root . '/vendor/autoload.php';
@@ -131,6 +131,59 @@ try {
     };
 
     RegistrationFeed::sync($pdo, $connect);
+    // Exercise the private export against the real registration feed, then restore the lifecycle fixtures.
+    $token = bin2hex(random_bytes(32));
+    $bearer = 'Bearer ' . $token;
+    $_ENV['ESCROW_API_IANA_ID'] = '1234';
+    $_ENV['ESCROW_API_TOKEN_SHA256'] = hash('sha256', $token);
+    $reject = static function (Closure $call, string $code): void {
+        try {
+            $call();
+        } catch (ApiException $e) {
+            check($e->errorCode === $code, "Escrow request rejected with $code");
+            return;
+        }
+        throw new RuntimeException("Expected $code");
+    };
+    $_ENV['PLATFORM_MODE'] = 'reseller';
+    $reject(fn () => EscrowExport::authorize($bearer, true), 'not_found');
+    $_ENV['PLATFORM_MODE'] = 'registrar';
+    $reject(fn () => EscrowExport::authorize($bearer, false), 'not_found');
+    $reject(fn () => EscrowExport::authorize(null, true), 'unauthorized');
+    $reject(fn () => EscrowExport::authorize('Bearer ' . Util::token(), true), 'unauthorized');
+    $reject(fn () => EscrowExport::authorize('Bearer ' . bin2hex(random_bytes(32)), true), 'unauthorized');
+    $iana = EscrowExport::authorize($bearer, true);
+    $_ENV['ESCROW_API_TOKEN_SHA256'] = '';
+    $reject(fn () => EscrowExport::authorize($bearer, true), 'not_found');
+    $export = static function () use ($pdo, $iana): array {
+        $file = EscrowExport::snapshot($pdo, $iana, 'test-request');
+        return json_decode(stream_get_contents($file), true, 32, JSON_THROW_ON_ERROR);
+    };
+    $reject($export, 'escrow_incomplete');
+    $pdo->beginTransaction();
+    $pdo->exec("UPDATE object_ownership SET active = 0 WHERE object_type = 'domain'
+        AND object_name NOT IN ('thin.com', 'thick.com', 'deleted.com', 'cc.uk')");
+    $snapshot = $export();
+    check($snapshot['meta']['count'] === 3 && $snapshot['meta']['iana'] === 1234
+        && array_column($snapshot['data'], 'domain') === ['deleted.com', 'thick.com', 'thin.com'],
+        'The export includes redemption records, excludes ccTLDs and orders domains');
+    $row = $snapshot['data'][1];
+    check($row['expiration-date'] === '2030-07-08T17:15:00Z' && $row['iana'] === 1234
+        && $row['rt-name'] === 'Registry Contact' && $row['rt-org'] === 'Registry Company'
+        && $row['rt-email'] === 'holder@example.test' && $row['bc-name'] === $row['rt-name']
+        && $snapshot['data'][2]['rt-name'] === 'Account Holder'
+        && $snapshot['data'][2]['bc-name'] === 'Account Holder' && count($row) === 13,
+        'Named RDE fields preserve registrant data and exclude private EPP attributes');
+    $pdo->prepare("INSERT INTO object_ownership (registry_id, object_type, object_name, reseller_id, active)
+        VALUES (?, 'domain', 'thick.com', ?, 1)")->execute([$thin, $owner]);
+    $pdo->prepare("INSERT INTO one_registration_snapshots (registry_id, domain_name, reseller_id, registrar_expires_at)
+        VALUES (?, 'thick.com', ?, '2030-07-08 17:15:00')")->execute([$thin, $owner]);
+    $reject($export, 'escrow_duplicate');
+    $pdo->exec("UPDATE object_ownership SET active = 0 WHERE object_type = 'domain'");
+    $empty = $export();
+    check($empty['data'] === [] && $empty['meta']['count'] === 0, 'An empty portfolio is explicit');
+    $pdo->rollBack();
+
     $thinRow = readRow($pdo, 'one_escrow_domains', 'thin.com');
     check($thinRow['registrar_expires_at'] === '2030-07-08 17:15:00.000000'
         && $thinRow['registrant_email'] === 'owner@example.test' && $thinRow['registrant_name'] === 'Account Holder',
