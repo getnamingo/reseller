@@ -17,7 +17,7 @@
 
 declare(strict_types=1);
 
-use Namingo\ResellerApi\{ApiException, EscrowExport, Ledger, Lifecycle, RegistrationFeed, Util};
+use Namingo\ResellerApi\{ApiException, EscrowExport, Ledger, Lifecycle, RddsExport, RegistrationFeed, Util};
 
 $root = dirname(__DIR__);
 require $root . '/vendor/autoload.php';
@@ -140,7 +140,7 @@ try {
         try {
             $call();
         } catch (ApiException $e) {
-            check($e->errorCode === $code, "Escrow request rejected with $code");
+            check($e->errorCode === $code, "Private export rejected with $code");
             return;
         }
         throw new RuntimeException("Expected $code");
@@ -153,6 +153,64 @@ try {
     $reject(fn () => EscrowExport::authorize('Bearer ' . Util::token(), true), 'unauthorized');
     $reject(fn () => EscrowExport::authorize('Bearer ' . bin2hex(random_bytes(32)), true), 'unauthorized');
     $iana = EscrowExport::authorize($bearer, true);
+
+    $rddsToken = bin2hex(random_bytes(32));
+    $rddsBearer = 'Bearer ' . $rddsToken;
+    $_ENV['RDDS_API_IANA_ID'] = '1234';
+    $_ENV['RDDS_API_TOKEN_SHA256'] = hash('sha256', $rddsToken);
+    $_ENV['PLATFORM_MODE'] = 'reseller';
+    $reject(fn () => RddsExport::authorize($rddsBearer, true), 'not_found');
+    $_ENV['PLATFORM_MODE'] = 'registrar';
+    $reject(fn () => RddsExport::authorize($rddsBearer, false), 'not_found');
+    $reject(fn () => RddsExport::authorize(null, true), 'unauthorized');
+    $reject(fn () => RddsExport::authorize($bearer, true), 'unauthorized');
+    $reject(fn () => EscrowExport::authorize($rddsBearer, true), 'unauthorized');
+    $rddsIana = RddsExport::authorize($rddsBearer, true);
+    $_ENV['RDDS_API_TOKEN_SHA256'] = '';
+    $reject(fn () => RddsExport::authorize($rddsBearer, true), 'not_found');
+    $rdds = static function () use ($pdo, $rddsIana): array {
+        $file = RddsExport::snapshot($pdo, $rddsIana, 'rdds-request');
+        return json_decode(stream_get_contents($file), true, 32, JSON_THROW_ON_ERROR);
+    };
+    $_ENV['RDDS_API_RESELLER_NAMES'] = '{}';
+    $reject($rdds, 'rdds_incomplete');
+    $pdo->beginTransaction();
+    $pdo->exec("UPDATE object_ownership SET active = 0 WHERE object_type = 'domain'
+        AND object_name NOT IN ('thin.com', 'thick.com', 'deleted.com', 'cc.uk')");
+    $pdo->exec("UPDATE resellers SET company = 'Approved Ltd'");
+    $pdo->exec("UPDATE one_registration_snapshots SET public_rdds = JSON_SET(public_rdds,
+        '$.authInfo', 'private', '$.secureDNS.dsData[0].authInfo', 'private') WHERE domain_name = 'thick.com'");
+    check($rdds()['data'][0]['reseller'] === null, 'Company names are private by default');
+    $_ENV['RDDS_API_RESELLER_NAMES'] = Util::json([$owner => "Bad\r\nName"]);
+    $reject($rdds, 'rdds_configuration');
+    $_ENV['RDDS_API_RESELLER_NAMES'] = Util::json([$owner => 'Approved Ltd']);
+    $public = $rdds();
+    check($public['request_id'] === 'rdds-request' && $public['meta']['version'] === 1
+        && $public['meta']['iana'] === 1234 && $public['meta']['count'] === 2
+        && array_column($public['data'], 'domain') === ['thick.com', 'thin.com'],
+        'RDDS exports active feed domains only, ordered by name');
+    $entry = $public['data'][0];
+    check($entry['reseller'] === 'Approved Ltd' && $entry['iana'] === 1234
+        && $entry['registrarExpirationDate'] === '2030-07-08T17:15:00Z'
+        && $entry['public_rdds']['nameservers'] === ['ns1.example.test']
+        && $entry['public_rdds']['secureDNS']['dsData'][0]['digest'] === 'AABB'
+        && !preg_match('/Account Holder|Registry Contact|@|authInfo|reseller_id|registrant_|' . $owner . '/', Util::json($public)),
+        'RDDS preserves DNS data and only exposes the approved company name');
+    $pdo->exec("UPDATE resellers SET company = 'Changed Ltd'");
+    check($rdds()['data'][0]['reseller'] === null, 'Billing edits cannot publish a different name');
+    $pdo->exec("UPDATE resellers SET company = 'Approved Ltd', billing_type = 'individual'");
+    check($rdds()['data'][0]['reseller'] === null, 'Individuals are never labeled as resellers');
+    $pdo->exec("UPDATE resellers SET billing_type = 'company', role = 0");
+    check($rdds()['data'][0]['reseller'] === null, 'Administrator names remain private');
+    $pdo->prepare("INSERT INTO object_ownership (registry_id, object_type, object_name, reseller_id, active)
+        VALUES (?, 'domain', 'thick.com', ?, 1)")->execute([$thin, $owner]);
+    $pdo->prepare("INSERT INTO one_registration_snapshots (registry_id, domain_name, reseller_id, public_rdds)
+        VALUES (?, 'thick.com', ?, ?)")->execute([$thin, $owner, Util::json($entry['public_rdds'])]);
+    $reject($rdds, 'rdds_duplicate');
+    $pdo->exec("UPDATE object_ownership SET active = 0 WHERE object_type = 'domain'");
+    check($rdds()['meta']['count'] === 0, 'Empty RDDS snapshot is explicit');
+    $pdo->rollBack();
+
     $_ENV['ESCROW_API_TOKEN_SHA256'] = '';
     $reject(fn () => EscrowExport::authorize($bearer, true), 'not_found');
     $export = static function () use ($pdo, $iana): array {

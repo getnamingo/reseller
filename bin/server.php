@@ -29,6 +29,7 @@ use Namingo\ResellerApi\DomainParams;
 use Namingo\ResellerApi\Domains;
 use Namingo\ResellerApi\EppWorker;
 use Namingo\ResellerApi\EscrowExport;
+use Namingo\ResellerApi\RddsExport;
 use Namingo\ResellerApi\PublicDomainChecks;
 use Namingo\ResellerApi\Ledger;
 use Namingo\ResellerApi\Lifecycle;
@@ -234,22 +235,24 @@ $server->on('Request', static function (Request $request, Response $response) us
             $respond($response, 200, ['data' => ['status' => 'ready']], $requestId);
             return;
         }
-        if ($path === '/v1/escrow') {
+        if ($path === '/v1/escrow' || $path === '/v1/rdds') {
             if (Config::get('PLATFORM_MODE') !== 'registrar') {
                 throw new ApiException(404, 'not_found', 'Endpoint not found.');
             }
-            if (!$allowRate('escrow:' . $ip, Config::int('API_LOGIN_LIMIT_PER_MINUTE', 10))) {
-                throw new ApiException(429, 'rate_limited', 'Escrow request limit exceeded.');
+            $export = $path === '/v1/rdds' ? RddsExport::class : EscrowExport::class;
+            $name = $export::NAME;
+            if (!$allowRate($name . ':' . $ip, Config::int('API_LOGIN_LIMIT_PER_MINUTE', 10))) {
+                throw new ApiException(429, 'rate_limited', ucfirst($name) . ' request limit exceeded.');
             }
-            $iana = EscrowExport::authorize($request->header['authorization'] ?? null, $tls || $loopback);
+            $iana = $export::authorize($request->header['authorization'] ?? null, $tls || $loopback);
             if ($method !== 'GET') {
                 $response->header('Allow', 'GET');
                 throw new ApiException(405, 'method_not_allowed', 'Use GET for this endpoint.');
             }
             $connection = Db::connect();
             $connection->setAttribute(\Pdo\Mysql::ATTR_USE_BUFFERED_QUERY, false);
-            $stream = EscrowExport::snapshot($connection, $iana, $requestId);
-            Audit::record($connection, null, 'escrow.export', 'registrar', (string)$iana, $ip);
+            $stream = $export::snapshot($connection, $iana, $requestId);
+            Audit::record($connection, null, $name . '.export', 'registrar', (string)$iana, $ip);
             unset($connection);
             $response->header('Content-Type', 'application/json; charset=utf-8');
             $response->header('Cache-Control', 'private, no-store');

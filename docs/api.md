@@ -13,6 +13,7 @@ In this guide:
 - [Upstream EPP compatibility](#upstream-epp-compatibility)
 - [API use](#api-use)
 - [Private registrar escrow export](#private-registrar-escrow-export)
+- [Private registrar RDDS export](#private-registrar-rdds-export)
 - [Deposits and reconciliation](#deposits-and-reconciliation)
 - [Regression tests](#regression-tests)
 - [Reseller self-service API](#reseller-self-service-api)
@@ -245,6 +246,57 @@ Missing required fields or duplicate domains return 409. Disabled exports return
 404, invalid credentials 401, and throttled requests 429. Treat any error or
 interrupted response as a failed fetch. Never interpret it as a deletion.
 The Registrar must merge and validate records before submission.
+
+## Private registrar RDDS export
+
+`GET /v1/rdds` supplies a separate Namingo Registrar installation with a full
+snapshot for WHOIS and RDAP. It uses the [registration feed](install.md#registrar-registration-data-feed)
+without making registry calls. It includes active domains in feed scope
+(including opted-in ccTLDs) and excludes deleted domains. Use one registrar
+IANA ID per installation.
+
+Run `php bin/manage.php rdds:token` in a private terminal. Store the first
+value on Registrar and send it as `Authorization: Bearer <token>` over HTTPS.
+Copy the second line into Reseller's `.env`. Generate a separate token for
+escrow. Restrict both routes to the Registrar host and disable proxy caching
+and logging of authorization headers.
+
+```dotenv
+PLATFORM_MODE=registrar
+RDDS_API_IANA_ID=1234
+RDDS_API_TOKEN_SHA256=<64 lowercase hex characters from the command>
+RDDS_API_RESELLER_NAMES='{"859c5048-0822-4593-b710-e109770c127b":"Example Hosting Ltd"}'
+```
+
+Only list reseller UUIDs and exact company names approved for publication.
+Leave the map empty (`{}`) to publish no names. The `reseller` value is
+`null` for unlisted accounts, individuals, administrators or a changed
+company name. Account display names and billing contact details stay private.
+Refresh the class map with `composer dump-autoload -o` after upgrading and
+restart `namingo-reseller-api` after configuration changes. Clear the RDDS
+digest and restart to disable this endpoint independently.
+
+The response uses the [escrow snapshot envelope](#private-registrar-escrow-export).
+An example entry in `data` follows.
+
+```json
+{
+  "domain": "example.com", "iana": 1234, "reseller": "Example Hosting Ltd",
+  "registrarExpirationDate": "2030-07-08T17:15:00Z",
+  "public_rdds": {
+    "handle": "EXAMPLE-123", "creationDate": "2025-07-08T17:15:00Z",
+    "expirationDate": "2030-07-08T17:15:00Z", "status": ["ok"],
+    "nameservers": ["ns1.example.com", "ns2.example.com"]
+  }
+}
+```
+
+Registry dates, handle and DNSSEC data appear when available. Apply the
+Registrar's publication and redaction rules before serving public responses.
+Replace the local cache only after validating the complete HTTP 200 response,
+version, IANA ID, snapshot time and count. A missing public snapshot or duplicate
+domain returns 409. Retain the last valid snapshot on failure and retry after
+the feed refreshes. An empty portfolio returns an empty array and count zero.
 
 ## Deposits and reconciliation
 

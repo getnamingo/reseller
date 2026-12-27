@@ -34,10 +34,11 @@ use Namingo\ResellerApi\Util;
 use Namingo\ResellerApi\ValidationEpp;
 
 $command = $argv[1] ?? 'help';
-if ($command === 'escrow:token') {
+if ($command === 'escrow:token' || $command === 'rdds:token') {
     $token = bin2hex(random_bytes(32));
     echo "Registrar bearer token (save securely): $token\n";
-    echo 'ESCROW_API_TOKEN_SHA256=' . hash('sha256', $token) . PHP_EOL;
+    $prefix = $command === 'rdds:token' ? 'RDDS' : 'ESCROW';
+    echo $prefix . '_API_TOKEN_SHA256=' . hash('sha256', $token) . PHP_EOL;
     exit(0);
 }
 if ($command === 'key:generate') {
@@ -56,6 +57,7 @@ Namingo Reseller EPP API management
 
   php bin/manage.php key:generate
   php bin/manage.php escrow:token
+  php bin/manage.php rdds:token
   php bin/manage.php migrate
   php bin/manage.php user:create USERNAME CURRENCY
   php bin/manage.php user:role RESELLER_UUID 0|1
