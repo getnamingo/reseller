@@ -51,6 +51,65 @@ final class RegistrationFeed
             {$explicit}){$scope}")->execute($registry === null ? $idn : [...$idn, $registry]);
     }
 
+    /** Private registrar data, never a Tembo parameter or a registry contact handle. */
+    public static function thinContact(mixed $input): array
+    {
+        if ($input === 'account') {
+            return array_fill_keys(self::CONTACT_FIELDS, null);
+        }
+        $limits = ['name' => 255, 'org' => 255, 'street1' => 255, 'street2' => 255, 'street3' => 255,
+            'city' => 128, 'state' => 128, 'postal' => 32, 'country' => 2, 'voice' => 32, 'email' => 254];
+        if (!is_array($input) || !$input) {
+            throw new ApiException(422, 'thin_registrant_required', 'Provide the end registrant or explicitly confirm the account holder.');
+        }
+        foreach ($input as $key => $value) {
+            if (!isset($limits[$key]) || !is_string($value) || mb_strlen($value) > $limits[$key]
+                || preg_match('/[\p{Cc}\p{Zl}\p{Zp}]/u', $value)) {
+                throw new ApiException(422, 'invalid_thin_registrant', 'Invalid end registrant field.');
+            }
+            $input[$key] = trim($value);
+        }
+        $contact = self::contact($input);
+        if (!$contact || empty($input['street1'])) {
+            throw new ApiException(422, 'invalid_thin_registrant', 'Provide a name, street, city, country, phone and email for the end registrant.');
+        }
+        return $contact;
+    }
+
+    /** The caller holds the ownership reservation or locks an existing domain for correction. */
+    public static function storeThinRegistrant(PDO $pdo, string $registry, string $name, string $owner, mixed $input, ?string $job = null): void
+    {
+        if (!$pdo->inTransaction() || Config::get('PLATFORM_MODE') !== 'registrar') {
+            throw new ApiException(409, 'thin_registrant_unavailable', 'A registrar transaction is required.');
+        }
+        $contact = self::thinContact($input);
+        $lock = $pdo->prepare("SELECT 1 FROM object_ownership o JOIN registries g ON g.id = o.registry_id
+            LEFT JOIN one_registration_snapshots f ON f.registry_id = o.registry_id AND f.domain_name = o.object_name
+            WHERE (f.reseller_id IS NULL OR f.reseller_id = o.reseller_id)
+              AND g.profile = 'VRSN' AND o.registry_id = ? AND o.object_type = 'domain' AND o.object_name = ?
+              AND o.reseller_id = ? AND o.active = ? AND o.job_id <=> ? FOR UPDATE");
+        $lock->execute([$registry, $name, $owner, (int)($job === null), $job]);
+        if (!$lock->fetchColumn()) {
+            throw new ApiException(409, 'thin_registrant_unavailable', 'No matching thin registration is available.');
+        }
+
+        if ($input === 'account') {
+            $account = $pdo->prepare("SELECT COALESCE(NULLIF(TRIM(display_name), ''), company) AS name,
+                address AS street1, billing_city AS city, country_code AS country, phone AS voice, email
+                FROM resellers WHERE id = ?");
+            $account->execute([$owner]);
+            if (!self::contact($account->fetch(PDO::FETCH_ASSOC) ?: [])) {
+                throw new ApiException(422, 'invalid_thin_registrant', 'Complete the account holder profile before using it as registrant.');
+            }
+        }
+
+        $fields = ['thin_registrant' => $input === 'account' ? 'account' : 'contact'] + $contact;
+        $set = implode(', ', array_map(static fn ($key) => "{$key} = ?", array_keys($fields)));
+        $update = implode(', ', array_map(static fn ($key) => "{$key} = VALUES({$key})", array_keys($fields)));
+        $pdo->prepare("INSERT INTO one_registration_snapshots SET registry_id = ?, domain_name = ?, reseller_id = ?, {$set}
+            ON DUPLICATE KEY UPDATE contact_id = NULL, {$update}")->execute([$registry, $name, $owner, ...array_values($fields)]);
+    }
+
     public static function observe(PDO $pdo, array $job, string $status, array $result): void
     {
         if (Config::get('PLATFORM_MODE') !== 'registrar' || $status === 'rejected') {
@@ -228,7 +287,7 @@ final class RegistrationFeed
         if ((int)($info['code'] ?? 0) === 2303
             || (int)($info['code'] ?? 0) === 1000 && !empty($info['clID']) && strcasecmp($info['clID'], $clientId) !== 0) {
             $clear = implode(', ', array_map(static fn ($field) => "{$field} = NULL", self::CONTACT_FIELDS));
-            $pdo->prepare("UPDATE one_registration_snapshots SET {$clear}, registrar_expires_at = NULL, public_rdds = NULL
+            $pdo->prepare("UPDATE one_registration_snapshots SET {$clear}, thin_registrant = NULL, registrar_expires_at = NULL, public_rdds = NULL
                 WHERE automation_id = ?")->execute([$id]);
             return;
         }
@@ -256,11 +315,14 @@ final class RegistrationFeed
 
         $values = [
             'creation_date' => $created?->format('Y-m-d H:i:s.u'),
-            'contact_id' => $contactId === null ? null : strtolower($contactId),
+            'contact_id' => $thin || $contactId === null ? null : strtolower($contactId),
             'public_rdds' => Util::json(self::publicData($info, $created, $expiry)),
             'next_sync_at' => gmdate('Y-m-d H:i:s', time() + ($thin || $contact !== [] ? 86400 : 3600)),
-        ] + array_combine(self::CONTACT_FIELDS, array_fill(0, count(self::CONTACT_FIELDS), null));
-        $values = array_replace($values, $contact);
+        ];
+        // Thin registries cannot supply or refresh the private holder record.
+        if (!$thin) {
+            $values += ['thin_registrant' => null] + $contact + array_fill_keys(self::CONTACT_FIELDS, null);
+        }
         $sets = implode(', ', array_map(static fn ($key) => "f.{$key} = ?", array_keys($values)));
 
         // Guard against an ownership change or a newly reserved operation during a network read.

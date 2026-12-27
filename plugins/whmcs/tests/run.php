@@ -65,7 +65,8 @@ final class Fixture
         if ($path === '/v1/login') { ++$this->logins; $result = ['access_token' => 'token', 'expires_in' => 3600]; }
         elseif ($path === '/v1/registries') {
             if ($this->denyToken) { $this->denyToken = false; return [401, '{"error":{"code":"invalid_token"}}']; }
-            $result = [['registry_uuid' => self::UUID, 'name' => 'Test registry', 'profile' => $this->profile]];
+            $result = [['registry_uuid' => self::UUID, 'name' => 'Test registry', 'profile' => $this->profile,
+                'requires_thin_registrant' => $this->profile === 'VRSN']];
         }
         elseif (str_starts_with($path, '/v1/jobs/')) {
             if ($this->failRead) { $this->failRead = false; throw new RuntimeException('Simulated job read outage'); }
@@ -74,6 +75,10 @@ final class Fixture
         elseif (str_starts_with($path, '/v1/epp/')) {
             $command = basename($path);
             CommandCatalog::validateParams($command, $data['params'], $this->profile);
+            if ($this->profile === 'VRSN' && ($command === 'domain.create' || ($data['params']['op'] ?? '') === 'request')) {
+                check($data['thin_registrant']['email'] === 'person@example.net' && $data['thin_registrant']['country'] === 'BG',
+                    'End registrant is separate from EPP parameters');
+            }
             if ($this->rejectSubmission !== null) {
                 $http = $this->rejectSubmission; $this->rejectSubmission = null;
                 return [$http, '{"error":{"code":"test_rejection"}}'];
@@ -254,6 +259,7 @@ check(service($fixture, $store)->transferSync()['failed'] === true, 'Registry re
 check(count(array_filter(posts($fixture, 'domain.transfer'), fn ($row) => $row['params']['op'] === 'request')) === 1, 'TransferSync never submits another paid transfer');
 
 $fixture = new Fixture(); $fixture->profile = 'VRSN';
+check(operation($fixture, 'transfer') === [], 'VRSN transfer carries the customer contact');
 check(operation($fixture, 'register') === [], 'Contactless VRSN registration works');
 check(operation($fixture, 'register', ['premiumCost' => '0.00']) === [], 'Zero premium cost does not reject a standard registration');
 check(posts($fixture, 'contact.create') === [], 'VRSN does not create unsupported contact objects');

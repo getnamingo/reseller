@@ -188,6 +188,7 @@ $fixture->denyContacts = true;
 check($adapter->getDomainDetails(domain())->getContactRegistrar()->getEmail() === 'person@example.net', 'Unowned transferred contacts preserve billing data');
 
 $fixture = new Fixture(); $fixture->profile = 'VRSN'; $adapter = new TestAdapter($fixture, new MemoryStore());
+fails(fn () => $adapter->transferDomain(domain()), 'transfer is pending');
 check($adapter->registerDomain(domain()), 'Contactless profile registration');
 check(posts($fixture, 'contact.create') === [], 'VRSN has no unsupported contact creates');
 check($adapter->getDomainDetails(domain())->getContactRegistrar()->getFirstName() === 'Iliya', 'Contactless details keep local billing contact');

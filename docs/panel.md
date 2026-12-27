@@ -336,9 +336,11 @@ Set `contact_uri` in Namingo Registrar's ONE WHOIS and RDAP configuration
 to the full HTTPS URL of the form (e.g. `https://panel.example.com/contact`).
 The existing ONE drivers append the domain automatically.
 
-The form uses the current private registration feed: for eligible thin
-registries the owner's account email is used, and for thick registries
-the synchronized registrant email is used. Only unambiguous, active
+The form uses the registrant email from the private registration feed.
+For VRSN registrations and incoming transfers, open the thin registry section
+and enter the customer's details. Confirm the owning account only when it is
+the registrant. Group bulk requests by holder. Existing registrations need
+[operator confirmation](install.md#thin-registry-registrants). Only unambiguous, active
 registrations in the feed's gTLD scope with confirmed registration data
 and an available email are eligible. Missing/incomplete data, disabled
 registries, pending domain/contact operations and deleted registrations are not

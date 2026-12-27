@@ -104,8 +104,9 @@ try {
     check(str_contains($sent->Subject,'example.com') && str_contains($sent->Body,'Sender (not verified): Visitor <visitor@example.test>')
         && str_contains($sent->Body,'<em>Plain text</em>') && $sent->ContentType === 'text/plain' && !str_contains($sent->Body,'holder@example.test'),
         'Plain text body labels unverified visitor and never discloses recipient');
+    $pdo->exec("UPDATE one_registration_snapshots SET thin_registrant='contact', registrant_email='end@example.test' WHERE domain_name='thin.com'");
     $send(['domain'=>'thin.com']);
-    check(array_column(end($messages)->getToAddresses(),0)===['account@example.test'], 'Thin registration uses owner account, never stale registry contact');
+    check(array_column(end($messages)->getToAddresses(),0)===['end@example.test'], 'Thin registration uses the end registrant, never the reseller account');
     $send(['domain'=>'bücher.com']);
     check(array_column(end($messages)->getToAddresses(),0)===['idn-holder@example.test'] && str_contains(end($messages)->Subject,'xn--bcher-kva.com'),
         'Internationalized names are routed to exact A-label registration');

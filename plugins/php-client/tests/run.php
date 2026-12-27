@@ -148,6 +148,11 @@ $job = $client->epp(REGISTRY, 'hello', []);
 check(str_contains(end($fixture->calls)['body'], '"params":{}'), 'Empty native parameter object serialized as object');
 $client->epp(REGISTRY, 'domain.check', ['domains' => ['example.com']], respondAsync: true);
 check(end($fixture->calls)['headers']['Prefer'] === 'respond-async', 'Async check preference exact');
+$fixture->profile = 'VRSN';
+$create = ['domainname' => 'example.com', 'period' => 1, 'authInfoPw' => 'test-only'];
+$client->epp(REGISTRY, 'domain.create', $create, 'thin-test-12345', thinRegistrant: 'account');
+$body = end($fixture->calls)['json'];
+check($body['thin_registrant'] === 'account' && $body['params'] === $create, 'Holder choice stays outside EPP parameters');
 $fixture->profile = 'EU';
 $euContact = ['id' => 'APP123', 'euType' => 'natural', 'firstname' => 'Test', 'lastname' => 'User', 'companyname' => '',
     'address1' => 'Street 1', 'address2' => '', 'city' => 'Sofia', 'state' => '', 'postcode' => '1000',

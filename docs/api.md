@@ -189,6 +189,35 @@ The client requires PHP 8.2+, JSON and cURL, independently of the server's Compo
 
 The client supports all exposed commands through `epp()`, job polling, account/price access and deposit requests. For writes, persist the exact payload and idempotency key before submitting, and reuse them on retries; see the [write and retry guidance](../plugins/php-client/README.md#writes-paid-operations-and-retries).
 
+### Thin registry registrants
+
+In registrar mode, `GET /v1/registries` advertises `requires_thin_registrant: true`
+for VRSN. For that route, supply `thin_registrant` alongside `params` on
+`domain.create`, `domain.create_dnssec` and incoming `domain.transfer` requests.
+The PHP client accepts the named argument `thinRegistrant`. For example:
+
+```json
+{
+  "registry_uuid": "REGISTRY_UUID",
+  "thin_registrant": {
+    "name": "Alex Example", "org": "Example Ltd", "street1": "10 Example Street",
+    "city": "Sofia", "state": "Sofia", "postal": "1000", "country": "BG",
+    "voice": "+359.21234567", "email": "alex@example.test"
+  },
+  "params": {"domainname": "example.com", "period": 1, "authInfoPw": "generated-domain-authinfo"}
+}
+```
+
+Include the actual holder's name, street, city, two-letter country code,
+international phone and email. Include `org`, `street2`, `street3`, `state` and
+`postal` where applicable. Only use `"thin_registrant": "account"` if the
+owning account itself is the registrant. Keep this value identical on retries.
+Missing or invalid data returns HTTP 422 before a job can be queued.
+
+The private record stays out of EPP parameters and public RDDS. The bundled
+billing adapters supply it for new registrations and transfers. For existing
+domains or subsequent corrections, follow the [operator instructions](install.md#thin-registry-registrants).
+
 ## Private registrar escrow export
 
 `GET /v1/escrow` provides a full JSON snapshot for a separate Namingo Registrar

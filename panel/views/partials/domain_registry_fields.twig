@@ -1,3 +1,20 @@
+{% if registrar_mode|default(false) and action is not defined %}
+<details class="mt-4">
+  <summary class="fw-semibold mb-3">Registrant for thin registries (.com, .net)</summary>
+  <p>For Verisign domains, confirm the account holder or enter the actual registrant below. Use a separate order for each registrant.</p>
+  <label class="form-check">
+    <input class="form-check-input" type="checkbox" name="account_registrant" value="yes">
+    <span class="form-check-label">The owning account is the registrant. Use its current details.</span>
+  </label>
+  <div class="row g-3">
+    {% for field, label in {name:'Full name', org:'Organization (optional)', street1:'Street', city:'City', state:'State or province (if applicable)', postal:'Postal code (if applicable)', country:'Country code (e.g. BG)', voice:'Phone (e.g. +359.21234567)', email:'Email'} %}
+      <label class="col-md-6 form-label">{{ label }}
+        <input class="form-control" type="{{ field == 'email' ? 'email' : 'text' }}" name="thin_registrant[{{ field }}]" autocomplete="off">
+      </label>
+    {% endfor %}
+  </div>
+</details>
+{% endif %}
 <details class="mt-4">
   <summary class="fw-semibold mb-3">{{ labels.contact_advanced_settings }}</summary>
   <div class="row g-3">

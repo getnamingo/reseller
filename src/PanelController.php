@@ -1481,6 +1481,7 @@ final class PanelController
         $flash = $_SESSION['flash'] ?? null;
         unset($_SESSION['flash']);
         return $this->view->render($response, $template, $data + ['user' => $this->user, 'csrf' => $_SESSION['csrf'] ?? '', 'flash' => $flash, 'request_path' => $this->requestPath, 'labels' => $this->labels, 'account_email_enabled' => PanelAccounts::emailAvailable(),
+            'registrar_mode' => Config::get('PLATFORM_MODE') === 'registrar',
             'registration_lookup_enabled' => RegistrationLookup::protocols() !== [],
             'registrant_contact_enabled' => RegistrantContact::available(),
             'mosapi_enabled' => MosapiMonitor::enabled()]);
