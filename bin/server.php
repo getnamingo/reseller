@@ -28,6 +28,7 @@ use Namingo\ResellerApi\Db;
 use Namingo\ResellerApi\DomainParams;
 use Namingo\ResellerApi\Domains;
 use Namingo\ResellerApi\EppWorker;
+use Namingo\ResellerApi\EscrowExport;
 use Namingo\ResellerApi\PublicDomainChecks;
 use Namingo\ResellerApi\Ledger;
 use Namingo\ResellerApi\Lifecycle;
@@ -211,6 +212,8 @@ $server->on('Request', static function (Request $request, Response $response) us
     $respond,
     $readBody,
     $trustedProxies,
+    $tls,
+    $loopback,
 ): void {
     $incomingRequestId = (string) ($request->header['x-request-id'] ?? '');
     $requestId = preg_match('/^[A-Za-z0-9._:-]{8,64}$/D', $incomingRequestId) === 1 ? $incomingRequestId : Util::uuid();
@@ -229,6 +232,41 @@ $server->on('Request', static function (Request $request, Response $response) us
         if ($method === 'GET' && $path === '/readyz') {
             Db::pdo()->query('SELECT 1')->fetchColumn();
             $respond($response, 200, ['data' => ['status' => 'ready']], $requestId);
+            return;
+        }
+        if ($path === '/v1/escrow') {
+            if (Config::get('PLATFORM_MODE') !== 'registrar') {
+                throw new ApiException(404, 'not_found', 'Endpoint not found.');
+            }
+            if (!$allowRate('escrow:' . $ip, Config::int('API_LOGIN_LIMIT_PER_MINUTE', 10))) {
+                throw new ApiException(429, 'rate_limited', 'Escrow request limit exceeded.');
+            }
+            $iana = EscrowExport::authorize($request->header['authorization'] ?? null, $tls || $loopback);
+            if ($method !== 'GET') {
+                $response->header('Allow', 'GET');
+                throw new ApiException(405, 'method_not_allowed', 'Use GET for this endpoint.');
+            }
+            $connection = Db::connect();
+            $connection->setAttribute(\Pdo\Mysql::ATTR_USE_BUFFERED_QUERY, false);
+            $stream = EscrowExport::snapshot($connection, $iana, $requestId);
+            Audit::record($connection, null, 'escrow.export', 'registrar', (string)$iana, $ip);
+            unset($connection);
+            $response->header('Content-Type', 'application/json; charset=utf-8');
+            $response->header('Cache-Control', 'private, no-store');
+            $response->header('X-Content-Type-Options', 'nosniff');
+            $response->header('X-Request-ID', $requestId);
+            try {
+                while (!feof($stream)) {
+                    $chunk = fread($stream, 65536);
+                    if ($chunk === false || ($chunk !== '' && !$response->write($chunk))) {
+                        $response->close();
+                        return;
+                    }
+                }
+                $response->end();
+            } finally {
+                fclose($stream);
+            }
             return;
         }
         if ($path === '/v1/login') {

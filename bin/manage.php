@@ -34,6 +34,12 @@ use Namingo\ResellerApi\Util;
 use Namingo\ResellerApi\ValidationEpp;
 
 $command = $argv[1] ?? 'help';
+if ($command === 'escrow:token') {
+    $token = bin2hex(random_bytes(32));
+    echo "Registrar bearer token (save securely): $token\n";
+    echo 'ESCROW_API_TOKEN_SHA256=' . hash('sha256', $token) . PHP_EOL;
+    exit(0);
+}
 if ($command === 'key:generate') {
     echo 'base64:' . base64_encode(random_bytes(32)) . PHP_EOL;
     exit(0);
@@ -49,6 +55,7 @@ $help = static function (): void {
 Namingo Reseller EPP API management
 
   php bin/manage.php key:generate
+  php bin/manage.php escrow:token
   php bin/manage.php migrate
   php bin/manage.php user:create USERNAME CURRENCY
   php bin/manage.php user:role RESELLER_UUID 0|1

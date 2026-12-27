@@ -12,6 +12,7 @@ In this guide:
 - [What is implemented](#what-is-implemented)
 - [Upstream EPP compatibility](#upstream-epp-compatibility)
 - [API use](#api-use)
+- [Private registrar escrow export](#private-registrar-escrow-export)
 - [Deposits and reconciliation](#deposits-and-reconciliation)
 - [Regression tests](#regression-tests)
 - [Reseller self-service API](#reseller-self-service-api)
@@ -186,6 +187,64 @@ php plugins/php-client/examples/check.php example.test
 The client requires PHP 8.2+, JSON and cURL, independently of the server's Composer project. Use an HTTPS API endpoint. For a private CA, configure `CurlTransport(caFile: '/path/to/private-ca.pem')` as shown in the [transport documentation](../plugins/php-client/README.md#transport-and-low-level-requests); certificate verification stays enabled.
 
 The client supports all exposed commands through `epp()`, job polling, account/price access and deposit requests. For writes, persist the exact payload and idempotency key before submitting, and reuse them on retries; see the [write and retry guidance](../plugins/php-client/README.md#writes-paid-operations-and-retries).
+
+## Private registrar escrow export
+
+`GET /v1/escrow` provides a full JSON snapshot for a separate Namingo Registrar
+installation using WHMCS, FOSSBilling or another billing backend. The existing
+ONE database driver does not need this endpoint. No registry calls are made.
+
+Enable this only in **registrar mode** on an installation whose entire escrow
+portfolio belongs to one accredited registrar. The configured IANA ID labels
+every row. There is no per-account filter. Confirm the [registration feed](install.md#registrar-registration-data-feed)
+is populated, including any IDN gTLDs, and restrict the route to the Registrar
+host. Use direct API TLS or an HTTPS proxy with a loopback upstream. Disable
+proxy caching, response buffering to disk and logging of authorization headers.
+
+Run `php bin/manage.php escrow:token` in a private terminal. Save the first
+value in the Registrar's secret store. Copy only the second line (the SHA-256
+digest) into this API's `.env` and set your own positive IANA ID. For example,
+
+```dotenv
+PLATFORM_MODE=registrar
+ESCROW_API_IANA_ID=1234
+ESCROW_API_TOKEN_SHA256=<64 lowercase hex characters from the command>
+```
+
+Refresh the Composer class map with `composer dump-autoload -o` and restart
+`namingo-reseller-api`. Send the original token in `Authorization: Bearer <token>`.
+Ordinary account tokens cannot export escrow data. To rotate, generate a new
+pair, replace the digest and restart the API, then update the consumer. To
+revoke, clear the digest and restart. The command alone changes no settings.
+
+The response is one JSON document, streamed after validation. Example with synthetic data:
+
+```json
+{
+  "data": [{
+    "domain": "example.com", "expiration-date": "2030-07-08T17:15:00Z", "iana": 1234,
+    "rt-name": "Alex Example", "rt-street": "1 Example St", "rt-city": "Sofia",
+    "rt-state": "Sofia", "rt-zip": "1000", "rt-country": "BG", "rt-phone": "+359.21234567",
+    "rt-email": "alex@example.test", "bc-name": "", "rt-org": "Example Ltd"
+  }],
+  "meta": {"version": 1, "snapshot_id": "859c5048-0822-4593-b710-e109770c127b",
+           "generated_at": "2026-12-27T00:00:00Z", "iana": 1234, "count": 1},
+  "request_id": "example-request"
+}
+```
+
+Map rows by **field name** to the configured RDE header. `bc-name` is empty
+because the feed has no separate billing contact. Preserve `rt-org` when
+collected. The expiry is the registrar term in UTC. The snapshot time marks
+the export, not the last registry refresh. Large snapshots use private temporary
+storage on the API host. Allow enough space for the serialized portfolio.
+
+Only accept a complete HTTP 200 document with the expected version, IANA ID and
+matching record count. An empty portfolio returns an empty array and count zero.
+Missing required fields or duplicate domains return 409. Disabled exports return
+404, invalid credentials 401, and throttled requests 429. Treat any error or
+interrupted response as a failed fetch. Never interpret it as a deletion.
+The Registrar must merge and validate records before submission.
 
 ## Deposits and reconciliation
 
