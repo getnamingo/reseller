@@ -170,8 +170,9 @@ try {
     $row = $snapshot['data'][1];
     check($row['expiration-date'] === '2030-07-08T17:15:00Z' && $row['iana'] === 1234
         && $row['rt-name'] === 'Registry Contact' && $row['rt-org'] === 'Registry Company'
-        && $row['rt-email'] === 'holder@example.test' && $row['bc-name'] === ''
-        && $snapshot['data'][2]['rt-name'] === 'Account Holder' && count($row) === 13,
+        && $row['rt-email'] === 'holder@example.test' && $row['bc-name'] === $row['rt-name']
+        && $snapshot['data'][2]['rt-name'] === 'Account Holder'
+        && $snapshot['data'][2]['bc-name'] === 'Account Holder' && count($row) === 13,
         'Named RDE fields preserve registrant data and exclude private EPP attributes');
     $pdo->prepare("INSERT INTO object_ownership (registry_id, object_type, object_name, reseller_id, active)
         VALUES (?, 'domain', 'thick.com', ?, 1)")->execute([$thin, $owner]);

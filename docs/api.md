@@ -225,7 +225,7 @@ The response is one JSON document, streamed after validation. Example with synth
     "domain": "example.com", "expiration-date": "2030-07-08T17:15:00Z", "iana": 1234,
     "rt-name": "Alex Example", "rt-street": "1 Example St", "rt-city": "Sofia",
     "rt-state": "Sofia", "rt-zip": "1000", "rt-country": "BG", "rt-phone": "+359.21234567",
-    "rt-email": "alex@example.test", "bc-name": "", "rt-org": "Example Ltd"
+    "rt-email": "alex@example.test", "bc-name": "Alex Example", "rt-org": "Example Ltd"
   }],
   "meta": {"version": 1, "snapshot_id": "859c5048-0822-4593-b710-e109770c127b",
            "generated_at": "2026-12-27T00:00:00Z", "iana": 1234, "count": 1},
@@ -233,8 +233,8 @@ The response is one JSON document, streamed after validation. Example with synth
 }
 ```
 
-Map rows by **field name** to the configured RDE header. `bc-name` is empty
-because the feed has no separate billing contact. Preserve `rt-org` when
+Map rows by **field name** to the configured RDE header. `bc-name` falls back to
+`rt-name` because the feed has no separate billing contact. Preserve `rt-org` when
 collected. The expiry is the registrar term in UTC. The snapshot time marks
 the export, not the last registry refresh. Large snapshots use private temporary
 storage on the API host. Allow enough space for the serialized portfolio.

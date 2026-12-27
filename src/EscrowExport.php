@@ -80,8 +80,8 @@ final class EscrowExport
             }
             $previous = $row['domain'];
             $row['iana'] = $iana;
-            // No separate billing contact is present in the registration feed.
-            $row['bc-name'] = '';
+            // Use the registrant name as the billing contact fallback.
+            $row['bc-name'] = $row['rt-name'];
             $write(($count === 0 ? '' : ',') . Util::json($row));
             ++$count;
         }
