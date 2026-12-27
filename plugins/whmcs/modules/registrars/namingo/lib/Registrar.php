@@ -179,6 +179,8 @@ final class Registrar
             $params['registrant'] = $contacts['registrant'];
             unset($contacts['registrant']);
             $params['contacts'] = $contacts;
+        } elseif (!empty($this->route['requires_thin_registrant'])) {
+            $params['thin_registrant'] = $this->thinRegistrant();
         }
         $this->write('register', 'domain.create', fn () => $params, true);
         return [];
@@ -194,6 +196,14 @@ final class Registrar
         return $contact;
     }
 
+    private function thinRegistrant(): array
+    {
+        $c = $this->contact('');
+        return ['name' => trim($c['firstname'] . ' ' . $c['lastname']), 'org' => $c['companyname'],
+            'street1' => $c['address1'], 'street2' => $c['address2'], 'city' => $c['city'], 'state' => $c['state'],
+            'postal' => $c['postcode'], 'country' => $c['country'], 'voice' => $c['fullphonenumber'], 'email' => $c['email']];
+    }
+
     public function transfer(): array
     {
         if ((float) ($this->params['premiumCost'] ?? 0) > 0) { throw new RuntimeException('Premium transfers are not supported by this API module.'); }
@@ -201,6 +211,9 @@ final class Registrar
             throw new RuntimeException('A WHMCS domain ID and transfer authorization code are required.');
         }
         $params = ['domainname' => $this->domain, 'op' => 'request', 'years' => $this->years(), 'authInfoPw' => $this->params['eppcode']];
+        if ($this->route['profile'] === 'VRSN' && !empty($this->route['requires_thin_registrant'])) {
+            $params['thin_registrant'] = $this->thinRegistrant();
+        }
         // EPP pending is an accepted transfer request, not a completed transfer.
         $this->write('transfer', 'domain.transfer', fn () => $params, true, true);
         return [];
@@ -271,7 +284,7 @@ final class Registrar
 
     public function contacts(): array
     {
-        if ($this->route['profile'] === 'VRSN') { throw new RuntimeException('This registry has no EPP contact objects. Manage registrant details in WHMCS.'); }
+        if ($this->route['profile'] === 'VRSN') { throw new RuntimeException('This registry has no EPP contact objects. Contact the registrar to update the registrant record.'); }
         $info = $this->info();
         $ids = ['Registrant' => $info['registrant'] ?? ''];
         $roles = ['admin' => 'Administrative', 'tech' => 'Technical', 'billing' => 'Billing'];

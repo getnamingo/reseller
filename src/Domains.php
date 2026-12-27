@@ -71,6 +71,25 @@ final class Domains
                 $row['request_hash'], $row['status'], $nonce, $cipher]);
     }
 
+    /** Keep holder data in the encrypted plan, separate from registry parameters. */
+    private static function attachRegistrant(array &$step, string $profile, array $input): void
+    {
+        if ($profile !== 'VRSN'
+            || !in_array($step['command'], ['domain.create', 'domain.create_dnssec', 'domain.transfer'], true)
+            || ($step['command'] === 'domain.transfer' && $step['params']['op'] !== 'request')) {
+            return;
+        }
+        $holder = $input['thin_registrant'] ?? [];
+        if (($input['account_registrant'] ?? '') === 'yes') {
+            if (!is_array($holder) || array_filter($holder, static fn ($value) => $value !== '')) {
+                throw new ApiException(422, 'invalid_thin_registrant', 'Choose the account holder or enter a separate registrant, not both.');
+            }
+            $holder = 'account';
+        }
+        RegistrationFeed::thinContact($holder);
+        $step['thin_registrant'] = $holder;
+    }
+
     public static function submit(PDO $pdo, array $actor, array $input, string $ip, ?array $domain = null): string
     {
         $key = $input['key'] ?? null;
@@ -136,6 +155,7 @@ final class Domains
                     }
                     Access::domains($pdo, $row['registry_id'], $owner, $action === 'create' ? 'domain.create' : 'domain.info', ['domainname' => $row['domainname']]);
                     foreach ($steps as &$step) {
+                        self::attachRegistrant($step, $reg['profile'], $input);
                         $premium = Premium::prepare($pdo, $row['registry_id'], $owner, $step['command'], $step['params']);
                         if ($premium) { $premiums[$row['domainname']] = $premium; }
                     }
@@ -213,6 +233,7 @@ final class Domains
                 array_pop($steps);
             }
             $step = $steps[array_key_last($steps)];
+            self::attachRegistrant($step, $profile, $input);
             $expiry = self::checkOrderTarget($pdo, $action, $owner, $registry, $profile, $step);
             $premium = Premium::prepare($pdo, $registry, $owner, $step['command'], $step['params']);
             $steps[array_key_last($steps)] = $step;
@@ -491,7 +512,7 @@ final class Domains
                         }
                     }
                     $job = Ledger::createJob($pdo, $row['reseller_id'], $row['registry_id'], $step['command'],
-                        'panel-domain-' . $row['id'] . '-' . $i, $step['params'], $quote);
+                        'panel-domain-' . $row['id'] . '-' . $i, $step['params'], $quote, thinRegistrant: $step['thin_registrant'] ?? null);
                     $step['job_uuid'] = $job['job_id'];
                     // Save immediately. A crash before this save still recovers the same ledger job by key.
                     self::save($pdo, $row);

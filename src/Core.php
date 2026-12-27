@@ -662,6 +662,9 @@ final class CommandCatalog
                 throw new ApiException(422, 'missing_parameter', "Missing required base parameter: {$key}", ['parameter' => $key]);
             }
         }
+        if (array_key_exists('thin_registrant', $params)) {
+            throw new ApiException(422, 'invalid_params', 'Supply thin_registrant outside params.');
+        }
         if (array_key_exists('feeAmount', $params) || array_key_exists('feeVersion', $params)) {
             throw new ApiException(422, 'reserved_fee_fields', 'Use a premium_quote from domain.check.');
         }
@@ -919,6 +922,7 @@ final class Ledger
         array $params,
         ?array $quote = null,
         ?int $validationId = null,
+        mixed $thinRegistrant = null,
     ): array {
         if (preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/D', $idempotencyKey) !== 1) {
             throw new ApiException(422, 'invalid_idempotency_key', 'Idempotency-Key must contain 8-128 safe ASCII characters.');
@@ -932,7 +936,9 @@ final class Ledger
             $request['renewal_expiry'] = $quote['renewal_expiry'];
         }
         $requestJson = Util::canonicalJson($request);
-        $requestHash = Crypto::hmac($requestJson);
+        // Bind the holder to the idempotency key without copying it into the EPP payload.
+        $requestHash = Crypto::hmac($thinRegistrant === null ? $requestJson
+            : Util::canonicalJson($request + ['thin_registrant' => $thinRegistrant]));
 
         try {
             $pdo->beginTransaction();
@@ -969,6 +975,14 @@ final class Ledger
             }
             $jobId = Util::uuid();
             $parentJob = Ownership::authorize($pdo, $registryId, $resellerId, $command, $params, $profile, $jobId, true, $validationId !== null);
+            $acquiring = in_array($command, ['domain.create', 'domain.create_dnssec'], true)
+                || ($command === 'domain.transfer' && $params['op'] === 'request');
+            if ($profile === 'VRSN' && $acquiring) {
+                RegistrationFeed::storeThinRegistrant($pdo, $registryId, Ownership::name($params['domainname'], 'domain'),
+                    $resellerId, $thinRegistrant, $jobId);
+            } elseif ($thinRegistrant !== null) {
+                throw new ApiException(422, 'unexpected_thin_registrant', 'Only thin registrations and incoming transfers accept thin_registrant.');
+            }
             if (isset($request['renewal_expiry'])) {
                 DomainRenewals::requireAutomaticTarget($pdo, $resellerId, $registryId, $params['domainname'], $request['renewal_expiry'], $params['premium_quote'] ?? null);
             }

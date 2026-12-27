@@ -324,6 +324,13 @@ database. No database migration or additional web server is needed.
 Run `php8.5 tests/registration_lookup.php` and
 `node tests/whois.js` for the lookup and formatting regressions.
 
+### Thin registry registrants
+
+In either platform mode, open the thin registry section for VRSN registrations
+and incoming transfers. Enter the customer's details or confirm the owning
+account when it is the registrant. Group bulk requests by holder. Existing
+registrations need [operator confirmation](install.md#thin-registry-registrants).
+
 ### Public registrant contact relay
 
 In registrar mode, the existing `PANEL_MAIL_FROM` and `SMTP_*` email settings
@@ -336,11 +343,9 @@ Set `contact_uri` in Namingo Registrar's ONE WHOIS and RDAP configuration
 to the full HTTPS URL of the form (e.g. `https://panel.example.com/contact`).
 The existing ONE drivers append the domain automatically.
 
-The form uses the current private registration feed: for eligible thin
-registries the owner's account email is used, and for thick registries
-the synchronized registrant email is used. Only unambiguous, active
-registrations in the feed's gTLD scope with confirmed registration data
-and an available email are eligible. Missing/incomplete data, disabled
+The form uses the registrant email from the private registration feed.
+Only unambiguous, active registrations in the feed's gTLD scope with
+confirmed registration data and an available email are eligible. Missing/incomplete data, disabled
 registries, pending domain/contact operations and deleted registrations are not
 relayed. The form is unavailable in reseller mode or without SMTP settings.
 

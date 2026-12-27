@@ -30,7 +30,7 @@ $db = 'one_registration_feed_' . bin2hex(random_bytes(6));
 $admin->exec("CREATE DATABASE `$db` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
 $pdo = new PDO($dsn . ';dbname=' . $db, $user, $password, $options);
 $_ENV = array_replace($_ENV, [
-    'PLATFORM_MODE' => 'registrar',
+    'PLATFORM_MODE' => getenv('TEST_PLATFORM_MODE') ?: 'registrar',
     'APP_MASTER_KEY' => 'base64:' . base64_encode(random_bytes(32)),
 ]);
 
@@ -119,7 +119,7 @@ try {
             public function contactInfo(array $request): array
             {
                 if ($this->profile === 'VRSN') {
-                    throw new RuntimeException('Thin profile must use the owner account.');
+                    throw new RuntimeException('A thin registry must never be queried for contacts.');
                 }
                 return ['code' => 1000, 'id' => $request['contact'], 'clID' => 'registrar', 'name' => $this->contactName,
                     'org' => 'Registry Company', 'street1' => 'Registry Street', 'city' => 'Sofia', 'state' => 'Sofia',
@@ -131,6 +131,15 @@ try {
     };
 
     RegistrationFeed::sync($pdo, $connect);
+    $holder = ['name' => 'End Holder', 'org' => 'Holder Ltd', 'street1' => 'Customer Street',
+        'city' => 'Plovdiv', 'state' => 'Plovdiv', 'postal' => '4000', 'country' => 'bg',
+        'voice' => '+359.32123456', 'email' => 'end@example.test'];
+    check(readRow($pdo, 'one_escrow_domains', 'thin.com')['registrant_email'] === null,
+        'Legacy thin registrations never silently inherit reseller details');
+    $pdo->beginTransaction();
+    RegistrationFeed::storeThinRegistrant($pdo, $thin, 'thin.com', $owner, $holder);
+    RegistrationFeed::storeThinRegistrant($pdo, $thin, 'deleted.com', $owner, 'account');
+    $pdo->commit();
     // Exercise the private export against the real registration feed, then restore the lifecycle fixtures.
     $token = bin2hex(random_bytes(32));
     $bearer = 'Bearer ' . $token;
@@ -145,9 +154,10 @@ try {
         }
         throw new RuntimeException("Expected $code");
     };
-    $_ENV['PLATFORM_MODE'] = 'reseller';
+    $mode = $_ENV['PLATFORM_MODE'];
+    $_ENV['PLATFORM_MODE'] = 'invalid';
     $reject(fn () => EscrowExport::authorize($bearer, true), 'not_found');
-    $_ENV['PLATFORM_MODE'] = 'registrar';
+    $_ENV['PLATFORM_MODE'] = $mode;
     $reject(fn () => EscrowExport::authorize($bearer, false), 'not_found');
     $reject(fn () => EscrowExport::authorize(null, true), 'unauthorized');
     $reject(fn () => EscrowExport::authorize('Bearer ' . Util::token(), true), 'unauthorized');
@@ -158,9 +168,12 @@ try {
     $rddsBearer = 'Bearer ' . $rddsToken;
     $_ENV['RDDS_API_IANA_ID'] = '1234';
     $_ENV['RDDS_API_TOKEN_SHA256'] = hash('sha256', $rddsToken);
-    $_ENV['PLATFORM_MODE'] = 'reseller';
-    $reject(fn () => RddsExport::authorize($rddsBearer, true), 'not_found');
-    $_ENV['PLATFORM_MODE'] = 'registrar';
+    foreach (['reseller', 'registrar'] as $platform) {
+        $_ENV['PLATFORM_MODE'] = $platform;
+        check(EscrowExport::authorize($bearer, true) === 1234 && RddsExport::authorize($rddsBearer, true) === 1234,
+            "Both private feeds accept their dedicated credentials in {$platform} mode");
+    }
+    $_ENV['PLATFORM_MODE'] = $mode;
     $reject(fn () => RddsExport::authorize($rddsBearer, false), 'not_found');
     $reject(fn () => RddsExport::authorize(null, true), 'unauthorized');
     $reject(fn () => RddsExport::authorize($bearer, true), 'unauthorized');
@@ -194,7 +207,7 @@ try {
         && $entry['registrarExpirationDate'] === '2030-07-08T17:15:00Z'
         && $entry['public_rdds']['nameservers'] === ['ns1.example.test']
         && $entry['public_rdds']['secureDNS']['dsData'][0]['digest'] === 'AABB'
-        && !preg_match('/Account Holder|Registry Contact|@|authInfo|reseller_id|registrant_|' . $owner . '/', Util::json($public)),
+        && !preg_match('/Account Holder|End Holder|Customer Street|Registry Contact|@|authInfo|reseller_id|registrant_|' . $owner . '/', Util::json($public)),
         'RDDS preserves DNS data and only exposes the approved company name');
     $pdo->exec("UPDATE resellers SET company = 'Changed Ltd'");
     check($rdds()['data'][0]['reseller'] === null, 'Billing edits cannot publish a different name');
@@ -221,6 +234,11 @@ try {
     $pdo->beginTransaction();
     $pdo->exec("UPDATE object_ownership SET active = 0 WHERE object_type = 'domain'
         AND object_name NOT IN ('thin.com', 'thick.com', 'deleted.com', 'cc.uk')");
+    $reject(fn () => RegistrationFeed::storeThinRegistrant($pdo, $thin, 'thin.com', Util::uuid(), 'account'), 'thin_registrant_unavailable');
+    $reject(fn () => RegistrationFeed::storeThinRegistrant($pdo, $thick, 'thick.com', $owner, $holder), 'thin_registrant_unavailable');
+    $pdo->exec("UPDATE resellers SET phone = ''");
+    $reject(fn () => RegistrationFeed::storeThinRegistrant($pdo, $thin, 'thin.com', $owner, 'account'), 'invalid_thin_registrant');
+    $pdo->exec("UPDATE resellers SET phone = '+359.21234567'");
     $snapshot = $export();
     check($snapshot['meta']['count'] === 3 && $snapshot['meta']['iana'] === 1234
         && array_column($snapshot['data'], 'domain') === ['deleted.com', 'thick.com', 'thin.com'],
@@ -229,13 +247,18 @@ try {
     check($row['expiration-date'] === '2030-07-08T17:15:00Z' && $row['iana'] === 1234
         && $row['rt-name'] === 'Registry Contact' && $row['rt-org'] === 'Registry Company'
         && $row['rt-email'] === 'holder@example.test' && $row['bc-name'] === $row['rt-name']
-        && $snapshot['data'][2]['rt-name'] === 'Account Holder'
-        && $snapshot['data'][2]['bc-name'] === 'Account Holder' && count($row) === 13,
+        && $snapshot['data'][2]['rt-name'] === 'End Holder'
+        && $snapshot['data'][2]['rt-org'] === 'Holder Ltd' && $snapshot['data'][2]['rt-country'] === 'BG'
+        && $snapshot['data'][2]['rt-email'] === 'end@example.test' && $snapshot['data'][2]['bc-name'] === 'End Holder' && count($row) === 13,
         'Named RDE fields preserve registrant data and exclude private EPP attributes');
+    RegistrationFeed::storeThinRegistrant($pdo, $thin, 'thin.com', $owner, ['email' => 'corrected@example.test'] + $holder);
+    check($export()['data'][2]['rt-email'] === 'corrected@example.test', 'Backfill corrects an existing private snapshot');
     $pdo->prepare("INSERT INTO object_ownership (registry_id, object_type, object_name, reseller_id, active)
         VALUES (?, 'domain', 'thick.com', ?, 1)")->execute([$thin, $owner]);
     $pdo->prepare("INSERT INTO one_registration_snapshots (registry_id, domain_name, reseller_id, registrar_expires_at)
         VALUES (?, 'thick.com', ?, '2030-07-08 17:15:00')")->execute([$thin, $owner]);
+    $reject($export, 'escrow_incomplete');
+    RegistrationFeed::storeThinRegistrant($pdo, $thin, 'thick.com', $owner, 'account');
     $reject($export, 'escrow_duplicate');
     $pdo->exec("UPDATE object_ownership SET active = 0 WHERE object_type = 'domain'");
     $empty = $export();
@@ -244,8 +267,8 @@ try {
 
     $thinRow = readRow($pdo, 'one_escrow_domains', 'thin.com');
     check($thinRow['registrar_expires_at'] === '2030-07-08 17:15:00.000000'
-        && $thinRow['registrant_email'] === 'owner@example.test' && $thinRow['registrant_name'] === 'Account Holder',
-        'Thin registries get the full expiry from EPP and the holder from the owner account');
+        && $thinRow['registrant_email'] === 'end@example.test' && $thinRow['registrant_name'] === 'End Holder',
+        'Thin registries get the full expiry from EPP and the holder from the private domain record');
     check(readRow($pdo, 'one_registration_feed', 'thick.com')['registrant_email'] === 'holder@example.test',
         'Thick registries use the reported registry contact');
     check(readRow($pdo, 'one_escrow_domains', 'foreign.com')['registrant_email'] === null
@@ -259,8 +282,9 @@ try {
         'Public snapshot includes DNSSEC while keeping contact details and authInfo private');
 
     $pdo->prepare("UPDATE resellers SET phone = '+359.21234569' WHERE id = ?")->execute([$owner]);
-    check(readRow($pdo, 'one_escrow_domains', 'thin.com')['registrant_phone'] === '+359.21234569',
-        'Account-holder edits appear immediately in the thin registry view');
+    check(readRow($pdo, 'one_escrow_domains', 'thin.com')['registrant_phone'] === $holder['voice']
+        && readRow($pdo, 'one_escrow_domains', 'deleted.com')['registrant_phone'] === '+359.21234569',
+        'Account edits affect only explicitly self-registered domains');
 
     $expires = '2031-07-08T17:15:00Z';
     $pdo->exec('UPDATE one_registration_snapshots SET next_sync_at = NULL');
@@ -269,28 +293,49 @@ try {
         && readRow($pdo, 'one_escrow_domains', 'thin.com')['registrar_expires_at'] === '2030-07-08 17:15:00.000000',
         'A later registry auto-renew leaves the established registrar term intact');
 
-    $finish = static function (string $registry, string $command, array $params, array $result, string $status = 'succeeded') use ($pdo, $owner): void {
-        $job = Ledger::createJob($pdo, $owner, $registry, $command, 'fixture-' . Util::uuid(), $params);
+    check(readRow($pdo, 'one_escrow_domains', 'thin.com')['registrant_email'] === $holder['email'],
+        'Registry refresh preserves the local registrant');
+
+    $create = ['domainname' => 'customer.com', 'period' => 1, 'authInfoPw' => 'fixture-only'];
+    $submit = static fn ($value) => Ledger::createJob($pdo, $owner, $thin, 'domain.create', 'customer-test', $create, thinRegistrant: $value);
+    $reject(fn () => $submit(null), 'thin_registrant_required');
+    $reject(fn () => $submit(['email' => 'wrong'] + $holder), 'invalid_thin_registrant');
+    $job = $submit($holder);
+    check($submit($holder)['existing'], 'Retries keep the original registrant');
+    $reject(fn () => $submit('account'), 'idempotency_conflict');
+    $stored = $pdo->prepare('SELECT * FROM epp_jobs WHERE id = ?');
+    $stored->execute([$job['job_id']]);
+    check(!str_contains(Util::json(\Namingo\ResellerApi\Ownership::params($stored->fetch())), 'end@example.test'),
+        'Private holder fields never reach EPP');
+    Ledger::completeJob($pdo, $job['job_id'], 'rejected', ['code' => 2302], 2302);
+    check(readRow($pdo, 'one_registration_snapshots', 'customer.com') === null, 'Rejected registration removes the local record');
+
+    $finish = static function (string $registry, string $command, array $params, array $result, string $status = 'succeeded') use ($pdo, $owner, $thin, $holder): void {
+        $job = Ledger::createJob($pdo, $owner, $registry, $command, 'fixture-' . Util::uuid(), $params,
+            thinRegistrant: $registry === $thin && ($command === 'domain.create' || ($params['op'] ?? '') === 'request') ? $holder : null);
         Ledger::completeJob($pdo, $job['job_id'], $status, $result, $result['code'] ?? null);
     };
 
     $finish($thin, 'domain.create', ['domainname' => 'new.com', 'period' => 1, 'authInfoPw' => 'fixture-only'],
         ['code' => 1000, 'name' => 'new.com', 'exDate' => '2032-01-01T09:45:00Z']);
-    check(readRow($pdo, 'one_escrow_domains', 'new.com')['registrar_expires_at'] === '2032-01-01 09:45:00.000000',
+    check(readRow($pdo, 'one_escrow_domains', 'new.com')['registrar_expires_at'] === '2032-01-01 09:45:00.000000'
+        && readRow($pdo, 'one_escrow_domains', 'new.com')['registrant_name'] === $holder['name'],
         'Confirmed registration preserves the expiry returned by the create operation');
     $pending = Ledger::createJob($pdo, $owner, $thin, 'domain.create', 'fixture-' . Util::uuid(),
-        ['domainname' => 'slow.com', 'period' => 1, 'authInfoPw' => 'fixture-only']);
+        ['domainname' => 'slow.com', 'period' => 1, 'authInfoPw' => 'fixture-only'], thinRegistrant: $holder);
     Ledger::completeJob($pdo, $pending['job_id'], 'pending', ['code' => 1001], 1001);
     check(readRow($pdo, 'one_escrow_domains', 'slow.com') === null, 'Pending creates stay out of the escrow inventory');
     $stmt = $pdo->prepare('SELECT * FROM epp_jobs WHERE id = ?');
     $stmt->execute([$pending['job_id']]);
     check(Lifecycle::settle($pdo, $stmt->fetch(), ['code' => 1000, 'name' => 'slow.com', 'clID' => 'registrar',
         'status' => ['ok'], 'exDate' => '2032-01-02T09:45:00Z'], 'registrar')
-        && readRow($pdo, 'one_escrow_domains', 'slow.com')['registrar_expires_at'] === '2032-01-02 09:45:00.000000',
+        && readRow($pdo, 'one_escrow_domains', 'slow.com')['registrar_expires_at'] === '2032-01-02 09:45:00.000000'
+        && readRow($pdo, 'one_escrow_domains', 'slow.com')['registrant_email'] === $holder['email'],
         'A reconciled registration seeds the snapshot from the confirmed EPP expiry');
     $finish($thin, 'domain.transfer', ['domainname' => 'gaining.com', 'op' => 'request', 'years' => 1, 'authInfoPw' => 'fixture-only'],
         ['code' => 1000, 'name' => 'gaining.com', 'trStatus' => 'serverApproved', 'exDate' => '2032-03-01T15:30:00Z']);
-    check(readRow($pdo, 'one_escrow_domains', 'gaining.com')['registrar_expires_at'] === '2032-03-01 15:30:00.000000',
+    check(readRow($pdo, 'one_escrow_domains', 'gaining.com')['registrar_expires_at'] === '2032-03-01 15:30:00.000000'
+        && readRow($pdo, 'one_escrow_domains', 'gaining.com')['registrant_email'] === $holder['email'],
         'A completed incoming transfer seeds its registrar expiry');
     $finish($thin, 'domain.transfer', ['domainname' => 'gaining.com', 'op' => 'approve'], ['code' => 1000]);
     check(readRow($pdo, 'one_registration_snapshots', 'gaining.com') === null,

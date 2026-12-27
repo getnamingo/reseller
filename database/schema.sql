@@ -603,21 +603,25 @@ CREATE TABLE IF NOT EXISTS one_registrar_notifications (
     INDEX one_notice_type (type, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-CREATE VIEW IF NOT EXISTS one_registration_feed AS
+-- NULL means an existing thin registration still needs a verified source.
+ALTER TABLE one_registration_snapshots
+    ADD COLUMN IF NOT EXISTS thin_registrant ENUM('account','contact') NULL;
+
+CREATE OR REPLACE VIEW one_registration_feed AS
 SELECT f.automation_id, f.registry_id, f.domain_name, f.reseller_id, f.registrar_expires_at,
        f.creation_date, f.public_rdds,
-       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN COALESCE(NULLIF(TRIM(a.display_name), ''), TRIM(a.company)) ELSE f.registrant_name END AS registrant_name,
-       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.company ELSE f.registrant_organization END AS registrant_organization,
-       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.address ELSE f.registrant_street END AS registrant_street,
-       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.billing_city ELSE f.registrant_city END AS registrant_city,
-       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.registrant_state ELSE f.registrant_state END AS registrant_state,
-       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.billing_postcode ELSE f.registrant_postal_code END AS registrant_postal_code,
-       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.country_code ELSE f.registrant_country END AS registrant_country,
-       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.phone ELSE f.registrant_phone END AS registrant_phone,
-       CASE WHEN g.profile = 'VRSN' AND f.registrar_expires_at IS NOT NULL THEN a.email ELSE f.registrant_email END AS registrant_email
+       CASE WHEN g.profile <> 'VRSN' OR (f.thin_registrant = 'contact' AND f.registrar_expires_at IS NOT NULL) THEN f.registrant_name ELSE COALESCE(NULLIF(TRIM(a.display_name), ''), TRIM(a.company)) END AS registrant_name,
+       CASE WHEN g.profile <> 'VRSN' OR (f.thin_registrant = 'contact' AND f.registrar_expires_at IS NOT NULL) THEN f.registrant_organization ELSE a.company END AS registrant_organization,
+       CASE WHEN g.profile <> 'VRSN' OR (f.thin_registrant = 'contact' AND f.registrar_expires_at IS NOT NULL) THEN f.registrant_street ELSE a.address END AS registrant_street,
+       CASE WHEN g.profile <> 'VRSN' OR (f.thin_registrant = 'contact' AND f.registrar_expires_at IS NOT NULL) THEN f.registrant_city ELSE a.billing_city END AS registrant_city,
+       CASE WHEN g.profile <> 'VRSN' OR (f.thin_registrant = 'contact' AND f.registrar_expires_at IS NOT NULL) THEN f.registrant_state ELSE a.registrant_state END AS registrant_state,
+       CASE WHEN g.profile <> 'VRSN' OR (f.thin_registrant = 'contact' AND f.registrar_expires_at IS NOT NULL) THEN f.registrant_postal_code ELSE a.billing_postcode END AS registrant_postal_code,
+       CASE WHEN g.profile <> 'VRSN' OR (f.thin_registrant = 'contact' AND f.registrar_expires_at IS NOT NULL) THEN f.registrant_country ELSE a.country_code END AS registrant_country,
+       CASE WHEN g.profile <> 'VRSN' OR (f.thin_registrant = 'contact' AND f.registrar_expires_at IS NOT NULL) THEN f.registrant_phone ELSE a.phone END AS registrant_phone,
+       CASE WHEN g.profile <> 'VRSN' OR (f.thin_registrant = 'contact' AND f.registrar_expires_at IS NOT NULL) THEN f.registrant_email ELSE a.email END AS registrant_email
 FROM one_registration_snapshots f
 JOIN registries g ON g.id = f.registry_id
-JOIN resellers a ON a.id = f.reseller_id;
+LEFT JOIN resellers a ON a.id = f.reseller_id AND f.thin_registrant = 'account' AND f.registrar_expires_at IS NOT NULL;
 
 CREATE VIEW IF NOT EXISTS one_escrow_domains AS
 SELECT o.object_name AS domain_name, f.registrar_expires_at,
@@ -733,3 +737,5 @@ ALTER TABLE public_domain_checks ADD COLUMN IF NOT EXISTS premium_json TEXT NULL
 ALTER TABLE object_ownership ADD COLUMN IF NOT EXISTS approved_renewal VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NULL;
 ALTER TABLE domain_renewal_cycles ADD COLUMN IF NOT EXISTS renewal_attempt INT UNSIGNED NOT NULL DEFAULT 0;
 INSERT IGNORE INTO schema_migrations (version) VALUES ('025_premium_domains');
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('026_thin_registrant');

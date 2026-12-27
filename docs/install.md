@@ -151,6 +151,7 @@ CREATE DATABASE namingo_api CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER 'namingo_api'@'127.0.0.1' IDENTIFIED BY 'replace-with-a-long-random-password';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES, CREATE VIEW
     ON namingo_api.* TO 'namingo_api'@'127.0.0.1';
+GRANT CREATE, DROP ON namingo_api.one_registration_feed TO 'namingo_api'@'127.0.0.1';
 FLUSH PRIVILEGES;
 ```
 
@@ -172,6 +173,7 @@ grant them again only for future migrations):
 ```sql
 REVOKE CREATE, ALTER, INDEX, REFERENCES, CREATE VIEW
     ON namingo_api.* FROM 'namingo_api'@'127.0.0.1';
+REVOKE CREATE, DROP ON namingo_api.one_registration_feed FROM 'namingo_api'@'127.0.0.1';
 FLUSH PRIVILEGES;
 ```
 
@@ -313,7 +315,7 @@ cp -a "$BACKUP/namingo-reseller-api.service" /etc/systemd/system/namingo-reselle
 # Replaces the local app database with the snapshot; later changes will be lost.
 mariadb --no-defaults --protocol=socket --socket=/run/mysqld/mysqld.sock -u root -e 'DROP DATABASE namingo_api;'
 gzip -dc "$BACKUP/database.sql.gz" | mariadb --no-defaults --protocol=socket --socket=/run/mysqld/mysqld.sock -u root
-mariadb --no-defaults --protocol=socket --socket=/run/mysqld/mysqld.sock -u root -e "REVOKE CREATE, ALTER, INDEX, REFERENCES, CREATE VIEW ON namingo_api.* FROM 'namingo_api'@'127.0.0.1';"
+mariadb --no-defaults --protocol=socket --socket=/run/mysqld/mysqld.sock -u root -e "REVOKE CREATE, ALTER, INDEX, REFERENCES, CREATE VIEW ON namingo_api.* FROM 'namingo_api'@'127.0.0.1'; REVOKE CREATE, DROP ON namingo_api.one_registration_feed FROM 'namingo_api'@'127.0.0.1';"
 rm -rf -- "$RESTORE_DIR"
 systemctl daemon-reload
 systemctl start namingo-reseller-api php8.5-fpm
@@ -455,11 +457,14 @@ Run `php tests/invoices.php` and `php tests/purchase_invoices.php` against a dis
 ## Registrar registration data feed
 
 The normal schema migration installs the feed used by Namingo Registrar's ONE
-drivers. In registrar mode, the existing hourly `bin/renewals.php` job also
-refreshes registration data. It uses ONE's registry connections and reads
+drivers and the private [escrow](api.md#private-registrar-escrow-export) and
+[RDDS](api.md#private-registrar-rdds-export) endpoints. In both platform modes,
+`bin/renewals.php` refreshes the feed hourly, even with both endpoints disabled.
+Each endpoint requires its own token and IANA ID. Keep the existing platform
+mode and use the same registrar IANA ID for both. The job reads
 domain info and, where supported, contact info. Existing registrations are
-picked up in batches of up to 50 per run. Registry changes made through ONE
-mark the affected snapshots for refresh. A final purge or transfer out
+picked up in batches of up to 50 per run. Registry changes made through either
+mode mark the affected snapshots for refresh. A final purge or transfer out
 removes the snapshot with its ownership row.
 
 ASCII gTLD scope is initialized from configured single-label TLDs, with
@@ -469,13 +474,9 @@ The initial expiry comes from a full EPP expiry timestamp. A later registry
 auto-renew refreshes the registry date while the stored registrar term is
 advanced on a confirmed customer renewal.
 
-For Verisign's thin profile, the registrant is the ONE account that owns the
-domain. The feed reads the account name, address, region, phone and account
-email directly, so account edits are reflected immediately. Customers can
-complete these fields in their existing billing profile. With contact-based
-registries, the feed uses the current registry contact. Verified EPP responses
-and the registrant account supply the data automatically. Missing required
-data leaves an incomplete escrow row for the Registrar driver to flag.
+For contact-based registries the feed uses the current registry contact.
+For Verisign, follow the [thin registry migration steps](#thin-registry-registrants)
+before the next deposit.
 
 Point Registrar's escrow account at `one_escrow_domains`. Its automation
 account also reads the existing ownership/registry tables and
@@ -486,9 +487,46 @@ them. The existing WHOIS/RDAP drivers in PR #67 still read basic ownership
 data. The private `one_registration_feed` is supplied as a view by this
 migration, with the stable automation ID and creation timestamp already in it.
 
-Run `php tests/registration_feed.php` with the usual disposable MariaDB test
-settings to exercise the lifecycle and both registrant sources.
+Run `php tests/registration_feed.php` and
+`TEST_PLATFORM_MODE=reseller php tests/registration_feed.php` with the usual
+disposable MariaDB settings to exercise both modes.
 
+
+### Thin registry registrants
+
+In either mode, upgrade the bundled Reseller adapters and any API clients
+for the [new holder field](api.md#thin-registry-registrants). Finish outstanding
+VRSN operations and pause new orders while upgrading. Run the normal migration.
+It replaces `one_registration_feed` and adds a source flag to the existing
+private snapshot. Manual installs need the temporary view privileges above.
+
+**Backfill every existing VRSN registration, including retained redemption
+domains.** The registry cannot supply this information. An unconfirmed holder
+blocks the entire escrow export with `escrow_incomplete`. Review the outstanding
+domains using the following query:
+
+```sql
+SELECT o.registry_id, o.object_name, o.reseller_id
+FROM object_ownership o JOIN registries g ON g.id = o.registry_id
+LEFT JOIN one_registration_snapshots f ON f.registry_id = o.registry_id
+    AND f.domain_name = o.object_name AND f.reseller_id = o.reseller_id
+WHERE o.object_type = 'domain' AND o.active = 1 AND g.profile = 'VRSN'
+    AND f.thin_registrant IS NULL;
+```
+
+After verifying the holder, pass the `thin_registrant` object alone via stdin or
+a protected file. Use the same command after verified contact changes. Editing
+a reseller's billing profile does not update a separate holder's record.
+
+```bash
+php bin/manage.php domain:registrant REGISTRY_UUID example.com RESELLER_UUID - < holder.json
+# Only when the account holder is the registrant and its profile is complete
+php bin/manage.php domain:registrant REGISTRY_UUID direct.com RESELLER_UUID account
+```
+
+The account option follows subsequent account edits. In registrar mode the feed also
+supplies validation, reminders and the contact relay. Sync the registrations and check
+the private export against the verified customer records before resuming deposits.
 
 ## Registrar validation EPP bridge
 

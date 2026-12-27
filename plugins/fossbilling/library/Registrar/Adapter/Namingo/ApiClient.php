@@ -108,7 +108,12 @@ final class ApiClient
 
     public function job(string $registry, string $command, array $params, ?string $key = null): array
     {
-        return $this->request('POST', '/v1/epp/' . $command, ['registry_uuid' => $registry, 'params' => $params], $key);
+        $body = ['registry_uuid' => $registry, 'params' => $params];
+        if (isset($params['thin_registrant'])) {
+            $body['thin_registrant'] = $params['thin_registrant'];
+            unset($body['params']['thin_registrant']);
+        }
+        return $this->request('POST', '/v1/epp/' . $command, $body, $key);
     }
 
     public function await(array $job): array

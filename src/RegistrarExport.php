@@ -32,7 +32,7 @@ abstract class RegistrarExport
         $prefix = strtoupper(static::NAME) . '_API_';
         $digest = Config::get($prefix . 'TOKEN_SHA256', '') ?? '';
         $iana = filter_var(Config::get($prefix . 'IANA_ID'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        if (Config::get('PLATFORM_MODE') !== 'registrar' || !$secureTransport
+        if (!$secureTransport || !in_array(Config::get('PLATFORM_MODE'), ['registrar', 'reseller'], true)
             || !$iana || !preg_match('/^[a-f0-9]{64}$/D', $digest)) {
             throw new ApiException(404, 'not_found', 'Endpoint not found.');
         }

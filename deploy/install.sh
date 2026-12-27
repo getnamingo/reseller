@@ -252,6 +252,7 @@ main() {
 CREATE DATABASE namingo_api CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER 'namingo_api'@'127.0.0.1' IDENTIFIED BY '$db_password';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES, CREATE VIEW ON namingo_api.* TO 'namingo_api'@'127.0.0.1';
+GRANT CREATE, DROP ON namingo_api.one_registration_feed TO 'namingo_api'@'127.0.0.1';
 SQL
   unset db_password master_key
   chown -R root:namingo-api "$APP_DIR"
@@ -276,6 +277,7 @@ SQL
   manage migrate
   db_root <<'SQL'
 REVOKE CREATE, ALTER, INDEX, REFERENCES, CREATE VIEW ON namingo_api.* FROM 'namingo_api'@'127.0.0.1';
+REVOKE CREATE, DROP ON namingo_api.one_registration_feed FROM 'namingo_api'@'127.0.0.1';
 SQL
   printf '\nSet the first administrator password (shared API/panel login):\n' >&3
   admin_uuid=$(manage user:create "$admin_name" "$currency" <&3)

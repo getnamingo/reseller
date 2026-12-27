@@ -82,6 +82,7 @@ Namingo Reseller EPP API management
   php bin/manage.php support:notify
   php bin/manage.php price:set REGISTRY_UUID COMMAND AMOUNT CURRENCY [RESELLER_UUID|global] [TLD|-] [YEARS|0]
   php bin/manage.php price:delete REGISTRY_UUID COMMAND [RESELLER_UUID|global] [TLD|-] [YEARS|0]
+  php bin/manage.php domain:registrant REGISTRY_UUID DOMAIN RESELLER_UUID JSON_FILE|-|account
   php bin/manage.php object:assign REGISTRY_UUID domain|contact|host NAME RESELLER_UUID [active|deleted]
   php bin/manage.php deposit:approve DEPOSIT_UUID
   php bin/manage.php deposit:reject DEPOSIT_UUID
@@ -478,6 +479,25 @@ try {
                 'command' => $eppCommand, 'tld' => $tld, 'period' => $period, 'scope' => $scope, 'count' => $stmt->rowCount(),
             ]);
             echo $stmt->rowCount() . " price(s) deleted.\n";
+            break;
+
+        case 'domain:registrant':
+            $registryId = $uuid($arg(2, 'REGISTRY_UUID'), 'REGISTRY_UUID');
+            $name = Ownership::name($arg(3, 'DOMAIN'), 'domain');
+            $resellerId = $uuid($arg(4, 'RESELLER_UUID'), 'RESELLER_UUID');
+            $source = $arg(5, 'JSON_FILE|-|account');
+            $holder = $source === 'account' ? 'account' : $readConfig($source);
+            $pdo->beginTransaction();
+            try {
+                RegistrationFeed::storeThinRegistrant($pdo, $registryId, $name, $resellerId, $holder);
+                Audit::record($pdo, $resellerId, 'admin.thin_registrant_updated', 'registry', $registryId, null,
+                    ['domain' => $name, 'source' => $source === 'account' ? 'account' : 'contact']);
+                $pdo->commit();
+            } catch (Throwable $e) {
+                $pdo->rollBack();
+                throw $e;
+            }
+            echo "Registrant updated.\n";
             break;
 
         case 'object:assign':

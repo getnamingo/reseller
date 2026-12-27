@@ -167,7 +167,8 @@ final class Client
     }
 
     /** Native params are passed unchanged. Unknown commands default to requiring a write key. */
-    public function epp(string $registryUuid, string $command, #[\SensitiveParameter] array $params, ?string $idempotencyKey = null, bool $respondAsync = false): array
+    public function epp(string $registryUuid, string $command, #[\SensitiveParameter] array $params, ?string $idempotencyKey = null, bool $respondAsync = false,
+        #[\SensitiveParameter] array|string|null $thinRegistrant = null): array
     {
         $registryUuid = self::uuid($registryUuid);
         if (!preg_match('/^[a-z][a-z0-9._-]*$/D', $command)) { throw new \InvalidArgumentException('Invalid command name.'); }
@@ -178,8 +179,9 @@ final class Client
         if ($respondAsync && $command !== 'domain.check') { throw new \InvalidArgumentException('respond-async is supported only for domain.check.'); }
         $headers = $idempotencyKey === null ? [] : ['Idempotency-Key' => $idempotencyKey];
         if ($respondAsync) { $headers['Prefer'] = 'respond-async'; }
-        $job = $this->exchange('POST', '/v1/epp/' . $command,
-            ['registry_uuid' => $registryUuid, 'params' => $params === [] ? new \stdClass() : $params], [], $headers)->data();
+        $body = ['registry_uuid' => $registryUuid, 'params' => $params === [] ? new \stdClass() : $params];
+        if ($thinRegistrant !== null) { $body['thin_registrant'] = $thinRegistrant; }
+        $job = $this->exchange('POST', '/v1/epp/' . $command, $body, [], $headers)->data();
         self::validateJob($job);
         return $job;
     }

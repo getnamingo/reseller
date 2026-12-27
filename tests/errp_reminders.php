@@ -93,6 +93,8 @@ try {
     $add('fallback.uk', $thick, $owner, 7, null);
     $add('retry.com', $thin, $owner, 372, $week);
 
+    $pdo->prepare("UPDATE one_registration_snapshots SET thin_registrant = 'contact' WHERE registry_id = ?")->execute([$thin]);
+
     $mail = $logs = [];
     $fail = true;
     $job = new DomainRenewals($pdo, static function (PHPMailer $message) use (&$mail, &$fail): bool {
@@ -106,8 +108,8 @@ try {
     }, static function (array $log) use (&$logs): void { $logs[] = $log; });
 
     $job->run();
-    check($mail['monthly.com'][0][0] === 'active@example.test' && str_contains($mail['monthly.com'][0][1], $month),
-        'Thin-registry month notice uses the paid registrar term and owning account');
+    check($mail['monthly.com'][0][0] === 'holder@example.test' && str_contains($mail['monthly.com'][0][1], $month),
+        'Thin-registry month notice uses the paid registrar term and the end registrant');
     check($mail['weekly.com'][0][0] === 'holder@example.test' && str_contains($mail['weekly.com'][0][1], $week),
         'Thick-registry week notice uses the holder and is not blocked by a running job');
     check(isset($mail['suspended.com'], $mail['redemption.com'], $mail['expired.com']),

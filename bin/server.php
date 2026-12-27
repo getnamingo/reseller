@@ -236,9 +236,6 @@ $server->on('Request', static function (Request $request, Response $response) us
             return;
         }
         if ($path === '/v1/escrow' || $path === '/v1/rdds') {
-            if (Config::get('PLATFORM_MODE') !== 'registrar') {
-                throw new ApiException(404, 'not_found', 'Endpoint not found.');
-            }
             $export = $path === '/v1/rdds' ? RddsExport::class : EscrowExport::class;
             $name = $export::NAME;
             if (!$allowRate($name . ':' . $ip, Config::int('API_LOGIN_LIMIT_PER_MINUTE', 10))) {
@@ -332,7 +329,13 @@ $server->on('Request', static function (Request $request, Response $response) us
                  WHERE rr.reseller_id = ? AND r.enabled = 1 AND rr.enabled = 1 ORDER BY r.name'
             );
             $stmt->execute([$user['id']]);
-            $respond($response, 200, ['data' => $stmt->fetchAll()], $requestId);
+            $registries = $stmt->fetchAll();
+            foreach ($registries as $i => $registry) {
+                if ($registry['profile'] === 'VRSN') {
+                    $registries[$i]['requires_thin_registrant'] = true;
+                }
+            }
+            $respond($response, 200, ['data' => $registries], $requestId);
             return;
         }
 
@@ -466,7 +469,8 @@ $server->on('Request', static function (Request $request, Response $response) us
                 $idempotencyKey = 'read-' . Util::uuid();
             }
 
-            $created = Ledger::createJob($pdo, $user['id'], $registryId, $command, $idempotencyKey, $params);
+            $created = Ledger::createJob($pdo, $user['id'], $registryId, $command, $idempotencyKey, $params,
+                thinRegistrant: $body['thin_registrant'] ?? null);
             if (!$created['existing']) {
                 Audit::record($pdo, $user['id'], 'epp.job_queued', 'job', $created['job_id'], $ip, [
                     'command' => $command,
