@@ -190,7 +190,7 @@ try {
     $pdo->beginTransaction();
     $pdo->exec("UPDATE object_ownership SET active = 0 WHERE object_type = 'domain'
         AND object_name NOT IN ('thin.com', 'thick.com', 'deleted.com', 'cc.uk')");
-    $pdo->exec("UPDATE resellers SET company = 'Approved Ltd'");
+    $pdo->exec("UPDATE resellers SET company = 'Approved Ltd', country_code = 'ca', registrant_state = 'Québec'");
     $pdo->exec("UPDATE one_registration_snapshots SET public_rdds = JSON_SET(public_rdds,
         '$.authInfo', 'private', '$.secureDNS.dsData[0].authInfo', 'private') WHERE domain_name = 'thick.com'");
     check($rdds()['data'][0]['reseller'] === null, 'Company names are private by default');
@@ -209,6 +209,30 @@ try {
         && $entry['public_rdds']['secureDNS']['dsData'][0]['digest'] === 'AABB'
         && !preg_match('/Account Holder|End Holder|Customer Street|Registry Contact|@|authInfo|reseller_id|registrant_|' . $owner . '/', Util::json($public)),
         'RDDS preserves DNS data and only exposes the approved company name');
+    $thinEntry = $public['data'][1];
+    check($entry['registrantCountry'] === 'BG' && $entry['registrantState'] === 'Sofia'
+        && $thinEntry['registrantCountry'] === 'BG' && $thinEntry['registrantState'] === 'Plovdiv',
+        'RDDS uses the registered holder for thick and thin domains');
+    check(!array_diff(array_keys($thinEntry), ['domain', 'iana', 'registrarExpirationDate',
+        'registrantCountry', 'registrantState', 'reseller', 'public_rdds']),
+        'Country and state are the only registrant fields in the RDDS envelope');
+    RegistrationFeed::storeThinRegistrant($pdo, $thin, 'thin.com', $owner, 'account');
+    $account = $rdds()['data'][1];
+    check($account['registrantCountry'] === 'CA' && $account['registrantState'] === 'Québec',
+        'Explicit account holders supply their current country and province');
+    $pdo->exec("UPDATE resellers SET country_code = '1X', registrant_state = CONCAT('Bad', CHAR(10), 'State')");
+    $invalid = $rdds()['data'][1];
+    check($invalid['registrantCountry'] === null && $invalid['registrantState'] === null,
+        'Invalid country codes and multiline states stay private');
+    $pdo->exec("UPDATE resellers SET country_code = 'CA', registrant_state = 'Québec'");
+    RegistrationFeed::storeThinRegistrant($pdo, $thin, 'thin.com', $owner, ['state' => ''] + $holder);
+    $noState = $rdds()['data'][1];
+    check($noState['registrantCountry'] === 'BG' && $noState['registrantState'] === null,
+        'A missing state does not inherit the reseller province');
+    $pdo->exec("UPDATE one_registration_snapshots SET thin_registrant = NULL WHERE domain_name = 'thin.com'");
+    $unknown = $rdds()['data'][1];
+    check($unknown['registrantCountry'] === null && $unknown['registrantState'] === null,
+        'An unconfirmed holder exposes neither cached nor account location');
     $pdo->exec("UPDATE resellers SET company = 'Changed Ltd'");
     check($rdds()['data'][0]['reseller'] === null, 'Billing edits cannot publish a different name');
     $pdo->exec("UPDATE resellers SET company = 'Approved Ltd', billing_type = 'individual'");

@@ -89,20 +89,25 @@ final class RddsExport extends RegistrarExport
         $approved = self::approvedNames();
         // Match RegistrationFeed's scope and current owner, excluding redemption records.
         $rows = $pdo->query("SELECT LOWER(o.domain_name) AS domain, o.reseller_id, f.public_rdds,
+            f.registrant_country, f.registrant_state,
             DATE_FORMAT(f.registrar_expires_at, '%Y-%m-%dT%H:%i:%sZ') AS registrar_expiration,
             CASE WHEN a.role = 1 AND a.billing_type = 'company' THEN a.company END AS company
             FROM one_validation_scope o
-            LEFT JOIN one_registration_snapshots f ON f.registry_id = o.registry_id
+            LEFT JOIN one_registration_feed f ON f.registry_id = o.registry_id
                 AND f.domain_name = o.domain_name AND f.reseller_id = o.reseller_id
             JOIN resellers a ON a.id = o.reseller_id
             WHERE o.active = 1 AND o.domain_state = 'active'
             ORDER BY LOWER(o.domain_name)");
         while ($row = $rows->fetch(PDO::FETCH_ASSOC)) {
             $name = $approved[$row['reseller_id']] ?? null;
+            $country = strtoupper(trim($row['registrant_country'] ?? ''));
+            $state = trim($row['registrant_state'] ?? '');
             yield [
                 'domain' => $row['domain'],
                 'iana' => $iana,
                 'registrarExpirationDate' => $row['registrar_expiration'],
+                'registrantCountry' => preg_match('/^[A-Z]{2}$/D', $country) ? $country : null,
+                'registrantState' => $state !== '' && !preg_match('/[\p{Cc}\p{Zl}\p{Zp}]/u', $state) ? $state : null,
                 'reseller' => $name === $row['company'] ? $name : null,
                 'public_rdds' => self::publicData($row['public_rdds']),
             ];

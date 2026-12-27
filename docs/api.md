@@ -214,8 +214,9 @@ international phone and email. Include `org`, `street2`, `street3`, `state` and
 owning account itself is the registrant. Keep this value identical on retries.
 Missing or invalid data returns HTTP 422 before a job can be queued.
 
-The private record stays out of EPP parameters and public RDDS. The bundled
-billing adapters supply it for new registrations and transfers. For existing
+The holder record stays out of EPP parameters. The [RDDS feed](#private-registrar-rdds-export)
+includes only its country and state or province. The bundled billing adapters
+supply the holder for new registrations and transfers. For existing
 domains or subsequent corrections, follow the [operator instructions](install.md#thin-registry-registrants).
 
 ## Private registrar escrow export
@@ -303,7 +304,7 @@ RDDS_API_RESELLER_NAMES='{"859c5048-0822-4593-b710-e109770c127b":"Example Hostin
 Only list reseller UUIDs and exact company names approved for publication.
 Leave the map empty (`{}`) to publish no names. The `reseller` value is
 `null` for unlisted accounts, individuals, administrators or a changed
-company name. Account display names and billing contact details stay private.
+company name. Approval of a reseller name is independent of registrant location.
 Refresh the class map with `composer dump-autoload -o` after upgrading and
 restart `namingo-reseller-api` after configuration changes. Clear the RDDS
 digest and restart to disable this endpoint independently.
@@ -315,6 +316,7 @@ An example entry in `data` follows.
 {
   "domain": "example.com", "iana": 1234, "reseller": "Example Hosting Ltd",
   "registrarExpirationDate": "2030-07-08T17:15:00Z",
+  "registrantCountry": "BG", "registrantState": "Plovdiv",
   "public_rdds": {
     "handle": "EXAMPLE-123", "creationDate": "2025-07-08T17:15:00Z",
     "expirationDate": "2030-07-08T17:15:00Z", "status": ["ok"],
@@ -322,6 +324,13 @@ An example entry in `data` follows.
   }
 }
 ```
+
+In both modes, `registrantCountry` (uppercase two-letter code) and
+`registrantState` (state or province) come from the domain's registrant.
+The owning account supplies these fields only when explicitly selected as the
+thin registrant. Missing or invalid values are `null`. These optional fields
+sit alongside `public_rdds` so existing consumers can ignore them. No other
+registrant contact fields are exported.
 
 Registry dates, handle and DNSSEC data appear when available. Apply the
 Registrar's publication and redaction rules before serving public responses.
