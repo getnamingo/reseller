@@ -977,7 +977,7 @@ final class Ledger
             $parentJob = Ownership::authorize($pdo, $registryId, $resellerId, $command, $params, $profile, $jobId, true, $validationId !== null);
             $acquiring = in_array($command, ['domain.create', 'domain.create_dnssec'], true)
                 || ($command === 'domain.transfer' && $params['op'] === 'request');
-            if ($profile === 'VRSN' && $acquiring && Config::get('PLATFORM_MODE') === 'registrar') {
+            if ($profile === 'VRSN' && $acquiring) {
                 RegistrationFeed::storeThinRegistrant($pdo, $registryId, Ownership::name($params['domainname'], 'domain'),
                     $resellerId, $thinRegistrant, $jobId);
             } elseif ($thinRegistrant !== null) {

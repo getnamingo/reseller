@@ -30,7 +30,7 @@ $db = 'one_registration_feed_' . bin2hex(random_bytes(6));
 $admin->exec("CREATE DATABASE `$db` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
 $pdo = new PDO($dsn . ';dbname=' . $db, $user, $password, $options);
 $_ENV = array_replace($_ENV, [
-    'PLATFORM_MODE' => 'registrar',
+    'PLATFORM_MODE' => getenv('TEST_PLATFORM_MODE') ?: 'registrar',
     'APP_MASTER_KEY' => 'base64:' . base64_encode(random_bytes(32)),
 ]);
 
@@ -154,9 +154,10 @@ try {
         }
         throw new RuntimeException("Expected $code");
     };
-    $_ENV['PLATFORM_MODE'] = 'reseller';
+    $mode = $_ENV['PLATFORM_MODE'];
+    $_ENV['PLATFORM_MODE'] = 'invalid';
     $reject(fn () => EscrowExport::authorize($bearer, true), 'not_found');
-    $_ENV['PLATFORM_MODE'] = 'registrar';
+    $_ENV['PLATFORM_MODE'] = $mode;
     $reject(fn () => EscrowExport::authorize($bearer, false), 'not_found');
     $reject(fn () => EscrowExport::authorize(null, true), 'unauthorized');
     $reject(fn () => EscrowExport::authorize('Bearer ' . Util::token(), true), 'unauthorized');
@@ -167,9 +168,12 @@ try {
     $rddsBearer = 'Bearer ' . $rddsToken;
     $_ENV['RDDS_API_IANA_ID'] = '1234';
     $_ENV['RDDS_API_TOKEN_SHA256'] = hash('sha256', $rddsToken);
-    $_ENV['PLATFORM_MODE'] = 'reseller';
-    $reject(fn () => RddsExport::authorize($rddsBearer, true), 'not_found');
-    $_ENV['PLATFORM_MODE'] = 'registrar';
+    foreach (['reseller', 'registrar'] as $platform) {
+        $_ENV['PLATFORM_MODE'] = $platform;
+        check(EscrowExport::authorize($bearer, true) === 1234 && RddsExport::authorize($rddsBearer, true) === 1234,
+            "Both private feeds accept their dedicated credentials in {$platform} mode");
+    }
+    $_ENV['PLATFORM_MODE'] = $mode;
     $reject(fn () => RddsExport::authorize($rddsBearer, false), 'not_found');
     $reject(fn () => RddsExport::authorize(null, true), 'unauthorized');
     $reject(fn () => RddsExport::authorize($bearer, true), 'unauthorized');

@@ -74,7 +74,7 @@ final class Domains
     /** Keep holder data in the encrypted plan, separate from registry parameters. */
     private static function attachRegistrant(array &$step, string $profile, array $input): void
     {
-        if ($profile !== 'VRSN' || Config::get('PLATFORM_MODE') !== 'registrar'
+        if ($profile !== 'VRSN'
             || !in_array($step['command'], ['domain.create', 'domain.create_dnssec', 'domain.transfer'], true)
             || ($step['command'] === 'domain.transfer' && $step['params']['op'] !== 'request')) {
             return;

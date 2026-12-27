@@ -191,7 +191,7 @@ The client supports all exposed commands through `epp()`, job polling, account/p
 
 ### Thin registry registrants
 
-In registrar mode, `GET /v1/registries` advertises `requires_thin_registrant: true`
+In both platform modes, `GET /v1/registries` advertises `requires_thin_registrant: true`
 for VRSN. For that route, supply `thin_registrant` alongside `params` on
 `domain.create`, `domain.create_dnssec` and incoming `domain.transfer` requests.
 The PHP client accepts the named argument `thinRegistrant`. For example:
@@ -224,9 +224,10 @@ domains or subsequent corrections, follow the [operator instructions](install.md
 installation using WHMCS, FOSSBilling or another billing backend. The existing
 ONE database driver does not need this endpoint. No registry calls are made.
 
-Enable this only in **registrar mode** on an installation whose entire escrow
-portfolio belongs to one accredited registrar. The configured IANA ID labels
-every row. There is no per-account filter. Confirm the [registration feed](install.md#registrar-registration-data-feed)
+Both **reseller** and **registrar** modes support this export. Enable it only
+when the entire escrow portfolio belongs to one accredited registrar. The
+configured IANA ID labels every row. There is no per-account filter.
+Confirm the [registration feed](install.md#registrar-registration-data-feed)
 is populated, including any IDN gTLDs, and restrict the route to the Registrar
 host. Use direct API TLS or an HTTPS proxy with a loopback upstream. Disable
 proxy caching, response buffering to disk and logging of authorization headers.
@@ -236,7 +237,6 @@ value in the Registrar's secret store. Copy only the second line (the SHA-256
 digest) into this API's `.env` and set your own positive IANA ID. For example,
 
 ```dotenv
-PLATFORM_MODE=registrar
 ESCROW_API_IANA_ID=1234
 ESCROW_API_TOKEN_SHA256=<64 lowercase hex characters from the command>
 ```
@@ -264,8 +264,12 @@ The response is one JSON document, streamed after validation. Example with synth
 ```
 
 Map rows by **field name** to the configured RDE header. `bc-name` falls back to
-`rt-name` because the feed has no separate billing contact. Preserve `rt-org` when
-collected. The expiry is the registrar term in UTC. The snapshot time marks
+`rt-name` because the feed has no separate billing contact. If any record
+contains an organization, configure Namingo Registrar's full escrow header
+with trailing `rt-org` to match the deposit format. Registrar rejects the
+snapshot if the header would discard an organization.
+
+The expiry is the registrar term in UTC. The snapshot time marks
 the export, not the last registry refresh. Large snapshots use private temporary
 storage on the API host. Allow enough space for the serialized portfolio.
 
@@ -282,7 +286,7 @@ The Registrar must merge and validate records before submission.
 snapshot for WHOIS and RDAP. It uses the [registration feed](install.md#registrar-registration-data-feed)
 without making registry calls. It includes active domains in feed scope
 (including opted-in ccTLDs) and excludes deleted domains. Use one registrar
-IANA ID per installation.
+IANA ID per installation. Both platform modes support this export independently of escrow.
 
 Run `php bin/manage.php rdds:token` in a private terminal. Store the first
 value on Registrar and send it as `Authorization: Bearer <token>` over HTTPS.
@@ -291,7 +295,6 @@ escrow. Restrict both routes to the Registrar host and disable proxy caching
 and logging of authorization headers.
 
 ```dotenv
-PLATFORM_MODE=registrar
 RDDS_API_IANA_ID=1234
 RDDS_API_TOKEN_SHA256=<64 lowercase hex characters from the command>
 RDDS_API_RESELLER_NAMES='{"859c5048-0822-4593-b710-e109770c127b":"Example Hosting Ltd"}'

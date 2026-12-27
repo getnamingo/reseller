@@ -236,9 +236,6 @@ $server->on('Request', static function (Request $request, Response $response) us
             return;
         }
         if ($path === '/v1/escrow' || $path === '/v1/rdds') {
-            if (Config::get('PLATFORM_MODE') !== 'registrar') {
-                throw new ApiException(404, 'not_found', 'Endpoint not found.');
-            }
             $export = $path === '/v1/rdds' ? RddsExport::class : EscrowExport::class;
             $name = $export::NAME;
             if (!$allowRate($name . ':' . $ip, Config::int('API_LOGIN_LIMIT_PER_MINUTE', 10))) {
@@ -333,11 +330,9 @@ $server->on('Request', static function (Request $request, Response $response) us
             );
             $stmt->execute([$user['id']]);
             $registries = $stmt->fetchAll();
-            if (Config::get('PLATFORM_MODE') === 'registrar') {
-                foreach ($registries as $i => $registry) {
-                    if ($registry['profile'] === 'VRSN') {
-                        $registries[$i]['requires_thin_registrant'] = true;
-                    }
+            foreach ($registries as $i => $registry) {
+                if ($registry['profile'] === 'VRSN') {
+                    $registries[$i]['requires_thin_registrant'] = true;
                 }
             }
             $respond($response, 200, ['data' => $registries], $requestId);

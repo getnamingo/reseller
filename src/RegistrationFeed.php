@@ -39,9 +39,6 @@ final class RegistrationFeed
 
     public static function markScope(PDO $pdo, ?string $registry = null): void
     {
-        if (Config::get('PLATFORM_MODE') !== 'registrar') {
-            return;
-        }
         $idn = preg_split('/\s*,\s*/', strtolower(trim(Config::get('REGISTRATION_ESCROW_IDN_TLDS', '') ?? '')));
         $idn = array_values(array_filter($idn, static fn ($tld) => preg_match('/^xn--[a-z0-9-]+$/D', $tld)));
         $explicit = $idn === [] ? '' : ' OR tld IN (' . implode(',', array_fill(0, count($idn), '?')) . ')';
@@ -79,8 +76,8 @@ final class RegistrationFeed
     /** The caller holds the ownership reservation or locks an existing domain for correction. */
     public static function storeThinRegistrant(PDO $pdo, string $registry, string $name, string $owner, mixed $input, ?string $job = null): void
     {
-        if (!$pdo->inTransaction() || Config::get('PLATFORM_MODE') !== 'registrar') {
-            throw new ApiException(409, 'thin_registrant_unavailable', 'A registrar transaction is required.');
+        if (!$pdo->inTransaction()) {
+            throw new ApiException(409, 'thin_registrant_unavailable', 'An active transaction is required.');
         }
         $contact = self::thinContact($input);
         $lock = $pdo->prepare("SELECT 1 FROM object_ownership o JOIN registries g ON g.id = o.registry_id
@@ -112,7 +109,7 @@ final class RegistrationFeed
 
     public static function observe(PDO $pdo, array $job, string $status, array $result): void
     {
-        if (Config::get('PLATFORM_MODE') !== 'registrar' || $status === 'rejected') {
+        if ($status === 'rejected') {
             return;
         }
         $command = $job['command'];
@@ -186,9 +183,6 @@ final class RegistrationFeed
     /** Run with the hourly domain worker. A busy registry is revisited the next hour. */
     public static function sync(PDO $pdo, ?Closure $connect = null): void
     {
-        if (Config::get('PLATFORM_MODE') !== 'registrar') {
-            return;
-        }
         self::markScope($pdo);
         $connect ??= static function (array $registry, Closure $operation): mixed {
             $config = json_decode(

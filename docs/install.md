@@ -457,11 +457,14 @@ Run `php tests/invoices.php` and `php tests/purchase_invoices.php` against a dis
 ## Registrar registration data feed
 
 The normal schema migration installs the feed used by Namingo Registrar's ONE
-drivers. In registrar mode, the existing hourly `bin/renewals.php` job also
-refreshes registration data. It uses ONE's registry connections and reads
+drivers and the private [escrow](api.md#private-registrar-escrow-export) and
+[RDDS](api.md#private-registrar-rdds-export) endpoints. In both platform modes,
+`bin/renewals.php` refreshes the feed hourly, even with both endpoints disabled.
+Each endpoint requires its own token and IANA ID. Keep the existing platform
+mode and use the same registrar IANA ID for both. The job reads
 domain info and, where supported, contact info. Existing registrations are
-picked up in batches of up to 50 per run. Registry changes made through ONE
-mark the affected snapshots for refresh. A final purge or transfer out
+picked up in batches of up to 50 per run. Registry changes made through either
+mode mark the affected snapshots for refresh. A final purge or transfer out
 removes the snapshot with its ownership row.
 
 ASCII gTLD scope is initialized from configured single-label TLDs, with
@@ -484,13 +487,14 @@ them. The existing WHOIS/RDAP drivers in PR #67 still read basic ownership
 data. The private `one_registration_feed` is supplied as a view by this
 migration, with the stable automation ID and creation timestamp already in it.
 
-Run `php tests/registration_feed.php` with the usual disposable MariaDB test
-settings to exercise the lifecycle and both registrant sources.
+Run `php tests/registration_feed.php` and
+`TEST_PLATFORM_MODE=reseller php tests/registration_feed.php` with the usual
+disposable MariaDB settings to exercise both modes.
 
 
 ### Thin registry registrants
 
-In registrar mode, upgrade the bundled Reseller adapters and any API clients
+In either mode, upgrade the bundled Reseller adapters and any API clients
 for the [new holder field](api.md#thin-registry-registrants). Finish outstanding
 VRSN operations and pause new orders while upgrading. Run the normal migration.
 It replaces `one_registration_feed` and adds a source flag to the existing
@@ -520,8 +524,8 @@ php bin/manage.php domain:registrant REGISTRY_UUID example.com RESELLER_UUID - <
 php bin/manage.php domain:registrant REGISTRY_UUID direct.com RESELLER_UUID account
 ```
 
-The account option follows subsequent account edits. The feed also supplies
-validation, reminders and the contact relay. Sync the registrations and check
+The account option follows subsequent account edits. In registrar mode the feed also
+supplies validation, reminders and the contact relay. Sync the registrations and check
 the private export against the verified customer records before resuming deposits.
 
 ## Registrar validation EPP bridge
