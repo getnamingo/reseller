@@ -29,7 +29,7 @@ $admin = new PDO($dsn, $user, $password, $options);
 $db = 'one_validation_' . bin2hex(random_bytes(6));
 $admin->exec("CREATE DATABASE `$db` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
 $pdo = new PDO($dsn . ';dbname=' . $db, $user, $password, $options);
-$_ENV = array_replace($_ENV, ['PLATFORM_MODE' => 'registrar', 'APP_MASTER_KEY' => 'base64:' . base64_encode(random_bytes(32))]);
+$_ENV = array_replace($_ENV, ['PLATFORM_MODE' => 'registrar', 'RESELLER_REGISTRANT_SERVICES' => 'false', 'APP_MASTER_KEY' => 'base64:' . base64_encode(random_bytes(32))]);
 
 function check(bool $condition, string $description): void
 {
@@ -164,7 +164,11 @@ try {
     $cc = $makeState('excluded.uk');
     denied(fn () => ValidationEpp::queue($pdo,$cc,Util::uuid(),'info'),'validation_domain_not_found','ccTLDs are outside the validation bridge');
     $_ENV['PLATFORM_MODE'] = 'reseller';
-    denied(fn () => ValidationEpp::queue($pdo,$state,Util::uuid(),'info'),'validation_unavailable','Bridge is inactive in reseller mode');
+    denied(fn () => ValidationEpp::queue($pdo,$state,Util::uuid(),'info'),'validation_unavailable','Bridge is inactive by default in reseller mode');
+    $_ENV['RESELLER_REGISTRANT_SERVICES'] = 'true';
+    $info = $execute(ValidationEpp::queue($pdo,$state,Util::uuid(),'info'));
+    check($info['status'] === 'succeeded', 'Opted-in reseller mode can queue and retrieve a validation job');
+    $_ENV['RESELLER_REGISTRANT_SERVICES'] = 'false';
     $_ENV['PLATFORM_MODE'] = 'registrar';
     $foreign = $makeState('foreign.com');
     $queued = ValidationEpp::queue($pdo,$foreign,Util::uuid(),'add','clientHold');
@@ -303,11 +307,15 @@ try {
         'Malformed, forged and wrong-origin confirmation tokens are rejected');
     $_ENV['PLATFORM_MODE'] = 'reseller';
     check(!ValidationEpp::confirmToken($pdo, $token) && $stateStatus($confirmed) === 'suspended',
-        'Public confirmation is inactive in reseller mode');
-    $_ENV['PLATFORM_MODE'] = 'registrar';
+        'Public confirmation is inactive by default in reseller mode');
+    $_ENV['RESELLER_REGISTRANT_SERVICES'] = 'true';
+    denied(fn () => ValidationEpp::protect($pdo, $registry, $owner, 'confirmed.com', 'domain.update_status',
+        ['command'=>'rem','status'=>'clientHold']), 'validation_status_protected', 'Reseller mode protects validation holds');
     $pdo->exec("UPDATE resellers SET status='suspended' WHERE id='$owner'");
     check(ValidationEpp::confirmToken($pdo, $token) && $stateStatus($confirmed) === 'verified'
         && $stateStatus($shared) === 'verified', 'One exact shared challenge verifies eligible domains even for a suspended account');
+    $_ENV['RESELLER_REGISTRANT_SERVICES'] = 'false';
+    $_ENV['PLATFORM_MODE'] = 'registrar';
     check($pdo->query("SELECT verification_method FROM domain_validation WHERE id=$confirmed")->fetchColumn() === 'email'
         && $flag($confirmed,'client_hold_added') === 1 && (int)$pdo->query('SELECT COUNT(*) FROM epp_jobs')->fetchColumn() === $jobs,
         'Confirmation records verification only; restoration remains the responsibility of scheduled automation');

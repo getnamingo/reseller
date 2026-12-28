@@ -32,8 +32,8 @@ final class ValidationEpp
 
     private static function target(PDO $pdo, int $stateId): array
     {
-        if (Config::get('PLATFORM_MODE') !== 'registrar') {
-            throw new ApiException(403, 'validation_unavailable', 'Registration validation is available in registrar mode only.');
+        if (!Config::registrantServicesEnabled()) {
+            throw new ApiException(403, 'validation_unavailable', 'Registration validation is disabled.');
         }
         $row = PanelData::rows($pdo, "SELECT v.*, f.registry_id, f.reseller_id, g.profile, f.registrar_expires_at,
                 f.registrant_name, f.registrant_organization, f.registrant_street, f.registrant_city, f.registrant_state,
@@ -69,7 +69,7 @@ final class ValidationEpp
     /** Safe status for an already-authorized domain. The feed and email token stay private. */
     public static function status(PDO $pdo, array $domain): ?array
     {
-        if (Config::get('PLATFORM_MODE') !== 'registrar') {
+        if (!Config::registrantServicesEnabled()) {
             return null;
         }
         $row = PanelData::rows($pdo, "SELECT f.*, vs.enforce_validation, vs.job_id,
@@ -121,7 +121,7 @@ final class ValidationEpp
     /** Confirm only an outstanding Registrar challenge for the exact current holder. */
     public static function confirmToken(PDO $pdo, #[\SensitiveParameter] mixed $token): bool
     {
-        if (Config::get('PLATFORM_MODE') !== 'registrar' || !self::validToken($token)) {
+        if (!Config::registrantServicesEnabled() || !self::validToken($token)) {
             return false;
         }
         // Serialize with Registrar's existing validation scheduler.
@@ -236,7 +236,7 @@ final class ValidationEpp
     public static function protect(PDO $pdo, string $registry, string $owner, string $name, string $command, array $params): void
     {
         $field = is_string($params['status'] ?? null) ? (self::FLAGS[$params['status']] ?? null) : null;
-        if (Config::get('PLATFORM_MODE') !== 'registrar' || $command !== 'domain.update_status'
+        if (!Config::registrantServicesEnabled() || $command !== 'domain.update_status'
             || ($params['command'] ?? null) !== 'rem' || $field === null) {
             return;
         }
@@ -328,7 +328,7 @@ final class ValidationEpp
 
     public static function result(PDO $pdo, string $jobId): array
     {
-        if (Config::get('PLATFORM_MODE') !== 'registrar' || !Util::isUuid($jobId)) {
+        if (!Config::registrantServicesEnabled() || !Util::isUuid($jobId)) {
             throw new ApiException(404, 'validation_job_not_found', 'Validation job not found.');
         }
         $job = PanelData::rows($pdo, 'SELECT * FROM epp_jobs WHERE id = ?', [$jobId])[0] ?? null;

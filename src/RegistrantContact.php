@@ -22,7 +22,7 @@ final class RegistrantContact
 {
     public static function available(): bool
     {
-        return Config::get('PLATFORM_MODE') === 'registrar' && PanelAccounts::emailAvailable();
+        return Config::registrantServicesEnabled() && PanelAccounts::emailAvailable();
     }
 
     public static function domain(mixed $input): string

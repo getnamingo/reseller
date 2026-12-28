@@ -97,6 +97,12 @@ final class Config
         return $parsed;
     }
 
+    public static function registrantServicesEnabled(): bool
+    {
+        $mode = self::get('PLATFORM_MODE', 'reseller');
+        return $mode === 'registrar' || ($mode === 'reseller' && self::bool('RESELLER_REGISTRANT_SERVICES'));
+    }
+
     public static function production(): bool
     {
         return strtolower(self::get('APP_ENV', 'production') ?? 'production') === 'production';

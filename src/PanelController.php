@@ -849,7 +849,7 @@ final class PanelController
 
     private function registrationValidation(ServerRequestInterface $request, ResponseInterface $response, array $input, string $ip): ResponseInterface
     {
-        if (Config::get('PLATFORM_MODE') !== 'registrar') {
+        if (!Config::registrantServicesEnabled()) {
             throw new ApiException(404, 'not_found', 'Page was not found.');
         }
         $post = $request->getMethod() === 'POST';

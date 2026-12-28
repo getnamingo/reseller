@@ -333,7 +333,8 @@ registrations need [operator confirmation](install.md#thin-registry-registrants)
 
 ### Public registrant contact relay
 
-In registrar mode, the existing `PANEL_MAIL_FROM` and `SMTP_*` email settings
+In registrar mode or with [registrant services enabled in reseller mode](install.md#registrant-services-in-reseller-mode),
+the existing `PANEL_MAIL_FROM` and `SMTP_*` email settings
 enable the public `/contact` page, including direct links such as
 `https://panel.example.com/contact?domain=example.com`. Visitors can also
 follow the contact link from the public WHOIS/RDAP lookup result. No new
@@ -347,7 +348,7 @@ The form uses the registrant email from the private registration feed.
 Only unambiguous, active registrations in the feed's gTLD scope with
 confirmed registration data and an available email are eligible. Missing/incomplete data, disabled
 registries, pending domain/contact operations and deleted registrations are not
-relayed. The form is unavailable in reseller mode or without SMTP settings.
+relayed. The form requires SMTP settings.
 
 The message is sent from the configured registrar address, with the
 visitor's validated email as Reply-To and explicitly identified as
@@ -793,6 +794,7 @@ the zone and record tables when the normal schema migration runs.
 
 ### Registration contact verification
 
+In reseller mode, [enable registrant services](install.md#registrant-services-in-reseller-mode) first.
 The public `/validation?token=...` link opens the existing confirmation form.
 Confirmation requires a POST and records verification for the current contact.
 Use Registrar's existing ONE validation job and configure
@@ -805,7 +807,7 @@ The public `/validation` page also explains the email verification procedure
 when opened without a link.
 
 Migration `022_registrant_verification` enables opt-in email verification for
-ccTLDs in registrar mode. Enable an exact registered suffix such as `de` or
+ccTLDs. Enable an exact registered suffix such as `de` or
 `co.uk` on its registry using ONE's existing CLI:
 
 ```sh

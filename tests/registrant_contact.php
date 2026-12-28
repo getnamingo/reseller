@@ -15,7 +15,7 @@ $db = 'registrant_relay_' . bin2hex(random_bytes(6));
 $server->exec("CREATE DATABASE `$db`");
 $pdo = new PDO($dsn . ';dbname=' . $db,$user,$password,$options);
 $_ENV = array_replace($_ENV, ['APP_MASTER_KEY'=>'base64:'.base64_encode(random_bytes(32)),
-    'PLATFORM_MODE'=>'registrar','SMTP_HOST'=>'localhost','SMTP_SECURITY'=>'none','SMTP_USERNAME'=>'',
+    'PLATFORM_MODE'=>'registrar','RESELLER_REGISTRANT_SERVICES'=>'false','SMTP_HOST'=>'localhost','SMTP_SECURITY'=>'none','SMTP_USERNAME'=>'',
     'PANEL_MAIL_FROM'=>'relay@example.test','PANEL_ORIGIN'=>'https://panel.example.test']);
 
 function check(bool $result, string $description): void
@@ -77,8 +77,8 @@ try {
     $send=static fn (array $overrides=[],string $ip='192.0.2.1') => RegistrantContact::send($pdo,array_replace($input,$overrides),$ip,$mail);
 
     $_ENV['PLATFORM_MODE']='reseller';
-    check(!RegistrantContact::available(), 'Relay disabled in reseller mode');
-    denied(fn()=>$send(),404,'Direct service cannot send in reseller mode');
+    check(!RegistrantContact::available(), 'Relay disabled by default in reseller mode');
+    denied(fn()=>$send(),404,'Direct service cannot send when disabled');
     $_ENV['PLATFORM_MODE']='registrar';
     $_ENV['PANEL_MAIL_FROM']='';
     denied(fn()=>$send(),404,'Missing SMTP sender disables relay');
@@ -94,8 +94,12 @@ try {
     denied(fn()=>$send(['message'=>[]]),422,'Malformed message rejected');
     check($messages===[],'Rejected requests send no mail');
 
+    $_ENV['PLATFORM_MODE']='reseller';
+    $_ENV['RESELLER_REGISTRANT_SERVICES']='true';
     check($send(['domain'=>' EXAMPLE.COM. ','recipient'=>'attacker@example.test'])==='example.com' && count($messages)===1,
         'Relay normalizes domain and ignores submitted recipient overrides');
+    $_ENV['PLATFORM_MODE']='registrar';
+    $_ENV['RESELLER_REGISTRANT_SERVICES']='false';
     $sent=$messages[0];
     check(array_column($sent->getToAddresses(),0)===['holder@example.test'], 'Thick registry selects actual synchronized registrant, not account email');
     check($sent->From==='relay@example.test' && $sent->Sender==='relay@example.test'
@@ -172,10 +176,15 @@ try {
         check($page->getStatusCode()===404 && str_contains((string)$page->getBody(),'&lt;em&gt;Plain text&lt;/em&gt;')
             && !str_contains((string)$page->getBody(),'holder@example.test'),'Unavailable registration returns a safe form and escaped visitor text');
         $_ENV['PLATFORM_MODE']='reseller';
-        check($request()->getStatusCode()===404,'Public route unavailable in reseller mode');
+        check($request()->getStatusCode()===404,'Public route unavailable by default in reseller mode');
         check(!str_contains((string)$request(path:'/privacy')->getBody(),'Registrant contact relay'),
-            'Privacy disclosure is hidden in reseller mode');
+            'Privacy disclosure is hidden when the relay is disabled');
+        $_ENV['RESELLER_REGISTRANT_SERVICES']='true';
+        check($request()->getStatusCode()===200 && $request(path:'/validation')->getStatusCode()===200
+            && str_contains((string)$request(path:'/privacy')->getBody(),'Registrant contact relay'),
+            'Opted-in reseller panel exposes both forms and the privacy disclosure');
         $_ENV['PLATFORM_MODE']='registrar';
+        $_ENV['RESELLER_REGISTRANT_SERVICES']='false';
         $_ENV['PANEL_MAIL_FROM']='';
         check(!str_contains((string)$request(path:'/privacy')->getBody(),'Registrant contact relay'),
             'Privacy disclosure is hidden without the relay mail settings');
