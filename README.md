@@ -46,7 +46,7 @@ For a fresh **Ubuntu 26.04** or **Debian 13** server with Wget installed, point 
 sudo bash -c 'bash <(wget -qO- https://raw.githubusercontent.com/getnamingo/reseller/main/deploy/install.sh)'
 ```
 
-The script clones current `main` into a temporary directory, runs the installer from that checkout, and removes it on completion or failure. Git and CA certificates are installed automatically if needed. The interactive installer configures PHP/Swoole/FPM, MariaDB, Caddy HTTPS, application secrets and the first administrator. It is for fresh installations only. See the [full installation guide](docs/install.md#ubuntu-2604-and-debian-13-installation) for requirements, manual setup and post-install configuration.
+The script clones current `main` into a temporary directory, runs the installer from that checkout, and removes it on completion or failure. Git and CA certificates are installed automatically if needed. The interactive installer configures PHP/Swoole/FPM, MariaDB, Caddy HTTPS, application secrets and the first administrator. It is for fresh reseller/One installations only. For an existing Caddy-based registrar server, use the [shared-server installation mode](docs/install.md#install-alongside-an-existing-caddy-based-registrar) (`--shared`). See the [full installation guide](docs/install.md#ubuntu-2604-and-debian-13-installation) for requirements, manual setup and post-install configuration.
 
 ## Upgrade
 
