@@ -83,8 +83,63 @@ if command -v script >/dev/null && command -v timeout >/dev/null; then
 else
   echo 'SKIP: interactive prompt checks (script and timeout required)'
 fi
-check test "$(bash "$root/deploy/install.sh" --help | head -n 1)" = 'Usage: sudo bash deploy/install.sh [local] [--dev] [--registrar]'
+check test "$(bash "$root/deploy/install.sh" --help | head -n 1)" = 'Usage: sudo bash deploy/install.sh [local] [--dev] [--registrar] [--shared]'
 check bash -n "$root/deploy/install.sh"
+# Test shared-mode preflight helpers without touching the actual host.
+(
+  ss() { if [[ $* == *:80* ]]; then printf 'LISTEN 0 128 *:443 *:* users:(("caddy",pid=10,fd=5))\n'; fi; }
+  check_api_port
+  check_shared_web_ports
+  db_root() { printf '0\n'; }
+  check_database_available
+)
+checks=$((checks + 3))
+for conflict in port web-port netlink database account sql; do
+  if (
+    ss() {
+      case $conflict in
+        port) printf 'LISTEN 0 128 127.0.0.1:9501 0.0.0.0:*\n' ;;
+        web-port) if [[ $* == *:80* ]]; then printf 'LISTEN 0 128 *:443 *:* users:(("nginx",pid=10,fd=5))\n'; fi ;;
+        netlink) printf 'Cannot inspect sockets\n' >&2 ;;
+      esac
+    }
+    db_root() {
+      case $conflict:$* in
+        sql:*) return 1 ;;
+        database:*SCHEMATA*|account:*mysql.user*) printf '1\n' ;;
+        *) printf '0\n' ;;
+      esac
+    }
+    check_api_port
+    check_shared_web_ports
+    check_database_available
+  ) >"$work/conflict" 2>&1; then
+    echo "Shared preflight accepted $conflict" >&2; exit 1
+  fi
+  checks=$((checks + 1))
+done
+php_test_bin=$(command -v php8.5 || command -v php || true)
+if [[ -n $php_test_bin ]]; then
+  php8.5() { "$php_test_bin" "$@"; }
+  printf '%s\n' '{"apps":{"http":{"servers":{"srv0":{"routes":[{"match":[{"host":["registrar.example.com","*.reserved.example"]}]}]}}}}}' >"$work/caddy.json"
+  cp "$work/caddy.json" "$work/live.json"
+  check check_caddy_hosts "$work/caddy.json" "$work/live.json" api.example.com panel.example.com
+  for host in REGISTRAR.example.com foo.reserved.example; do
+    if check_caddy_hosts "$work/caddy.json" "$work/live.json" "$host" panel.example.com >"$work/conflict" 2>&1; then
+      echo "Shared preflight accepted conflicting hostname $host" >&2; exit 1
+    fi
+    check grep -Fq 'Caddy hostname conflict' "$work/conflict"
+  done
+  printf '%s\n' '{"apps":{}}' >"$work/live.json"
+  if check_caddy_hosts "$work/caddy.json" "$work/live.json" api.example.com panel.example.com >"$work/conflict" 2>&1; then
+    echo 'Shared preflight accepted different live Caddy configuration' >&2; exit 1
+  fi
+  check grep -Fq 'Active Caddy configuration differs' "$work/conflict"
+  unset -f php8.5
+else
+  echo 'SKIP: Caddy hostname and live-config checks (PHP CLI required)'
+fi
+
 check grep -Fxq 'INVOICING_ENABLED=0' "$work/app.env"
 check grep -Fxq 'DATA_DIRECTORY=/var/lib/namingo-api/data' "$work/app.env"
 check grep -Fq '15 4 2 * * namingo-api /usr/bin/flock' "$root/deploy/namingo-reseller-invoicing.cron"

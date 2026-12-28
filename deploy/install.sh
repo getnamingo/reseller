@@ -91,6 +91,119 @@ db_root() {
   mariadb --no-defaults --protocol=socket --socket=/run/mysqld/mysqld.sock --user=root "$@"
 }
 
+# Reuse the same conflict checks before packages in shared mode and before DB creation.
+check_database_available() {
+  local schemas users
+  schemas=$(db_root --batch --skip-column-names -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='namingo_api'") \
+    || fail 'Cannot inspect local MariaDB as root.'
+  [[ $schemas == 0 ]] || fail 'Database namingo_api already exists; refusing to replace its data or credentials.'
+  users=$(db_root --batch --skip-column-names -e "SELECT COUNT(*) FROM mysql.user WHERE User='namingo_api'") \
+    || fail 'Cannot inspect local MariaDB users as root.'
+  [[ $users == 0 ]] || fail 'Database user namingo_api already exists; refusing to change its password.'
+}
+
+check_api_port() {
+  local listeners
+  listeners=$(ss -H -ltn 'sport = :9501' 2>&1) || fail 'Cannot inspect TCP port 9501.'
+  [[ -z $listeners ]] || fail 'TCP port 9501 is occupied or could not be inspected.'
+}
+
+# Caddy may already own 80/443; another web listener must not compete with it.
+check_shared_web_ports() {
+  local listeners listener
+  listeners=$(ss -H -ltnp '( sport = :80 or sport = :443 )' 2>&1) \
+    || fail 'Cannot inspect Caddy TCP ports 80/443.'
+  while IFS= read -r listener; do
+    [[ -z $listener || $listener == *'("caddy",pid='* ]] \
+      || fail 'A non-Caddy listener occupies TCP port 80 or 443, or the owner could not be inspected.'
+  done <<< "$listeners"
+}
+
+shared_host_preflight() {
+  local service tool path
+  for tool in caddy php8.5 mariadb curl ss; do
+    command -v "$tool" >/dev/null || fail "Shared mode requires $tool to be installed."
+  done
+  for service in caddy mariadb php8.5-fpm; do
+    systemctl is-active --quiet "$service" || fail "Shared mode requires the existing $service service to be running."
+  done
+  [[ -f /etc/caddy/Caddyfile ]] || fail 'Shared mode requires /etc/caddy/Caddyfile.'
+  for path in "$APP_DIR" /var/lib/namingo-api /run/php/namingo-reseller.sock \
+      /etc/cron.d/namingo-reseller-{invoicing,renewals,support} \
+      /etc/logrotate.d/namingo-reseller-{invoicing,renewals} /var/log/namingo-{invoicing,renewals}.log; do
+    [[ ! -e $path && ! -L $path ]] || fail "Shared mode will not overwrite existing path: $path"
+  done
+  for service in namingo-api namingo-panel; do
+    if getent passwd "$service" >/dev/null || getent group "$service" >/dev/null; then
+      fail "Shared mode will not reuse existing account or group: $service"
+    fi
+  done
+  check_api_port
+  check_shared_web_ports
+  check_database_available
+}
+
+# Compare the active Caddy JSON with its on-disk configuration and reject host
+# collisions (including wildcard matches). Generic hostless fallback routes are OK.
+check_caddy_hosts() {
+  php8.5 -r '
+    $disk = json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR);
+    $live = json_decode(file_get_contents($argv[2]), true, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($disk) || $disk != $live) {
+        fwrite(STDERR, "Active Caddy configuration differs from the Caddyfile; reconcile it before installing.\n");
+        exit(1);
+    }
+    $hosts = array_slice($argv, 3);
+    $visit = static function (array $node) use (&$visit, $hosts): void {
+        foreach ($node as $key => $value) {
+            if ($key === "host" && is_array($value)) {
+                foreach ($value as $pattern) {
+                    if (!is_string($pattern)) continue;
+                    foreach ($hosts as $host) {
+                        if (fnmatch(strtolower($pattern), strtolower($host))) {
+                            fwrite(STDERR, "Caddy hostname conflict: $host matches $pattern.\n");
+                            exit(1);
+                        }
+                    }
+                }
+            }
+            if (is_array($value)) $visit($value);
+        }
+    };
+    $visit($disk["apps"]["http"]["servers"] ?? []);
+  ' "$@"
+}
+
+shared_caddy_preflight() (
+  local work
+  umask 077
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile >"$work/disk.json" \
+    || fail 'Cannot adapt the existing Caddyfile.'
+  curl -fsS --noproxy '*' --max-time 5 http://127.0.0.1:2019/config/ >"$work/live.json" \
+    || fail 'Shared mode requires the standard local Caddy admin API to verify the running configuration.'
+  check_caddy_hosts "$work/disk.json" "$work/live.json" "$1" "$2" \
+    || fail 'Resolve the Caddy configuration or hostname conflict before installing.'
+)
+
+# Append only the new site blocks, avoiding duplicate imports on hosts that
+# already import every file in /etc/caddy/sites. Validate before touching Caddyfile.
+install_shared_caddy() (
+  local candidate backup
+  candidate=$(mktemp /etc/caddy/.namingo-shared.XXXXXX)
+  trap 'rm -f -- "$candidate"' EXIT
+  backup="/etc/caddy/Caddyfile.before-namingo-$(date +%Y%m%d%H%M%S)"
+  { cat /etc/caddy/Caddyfile; printf '\n'; render_caddy "$@"; } >"$candidate"
+  caddy validate --config "$candidate" --adapter caddyfile || fail 'Combined Caddy configuration is invalid.'
+  [[ ! -e $backup && ! -L $backup ]] || fail "Caddy backup already exists: $backup"
+  cp -aL /etc/caddy/Caddyfile "$backup"
+  if ! { printf '\n'; render_caddy "$@"; } >>/etc/caddy/Caddyfile || ! systemctl reload caddy; then
+    cat "$backup" >/etc/caddy/Caddyfile
+    fail "Caddy configuration update or reload failed; restored the original Caddyfile from $backup."
+  fi
+)
+
 render_env() {
   sed -e "s|^APP_MASTER_KEY=.*|APP_MASTER_KEY=$1|" \
       -e "s|^DB_PASSWORD=.*|DB_PASSWORD=$2|" \
@@ -193,10 +306,11 @@ choose_platform_mode() {
 }
 
 main() {
-  local dev=0 license_accepted=0 registrar_only=0
+  local dev=0 license_accepted=0 registrar_only=0 shared=0
   while (($#)); do
     case $1 in
       --dev) dev=1 ;;
+      --shared) shared=1 ;;
       --registrar) registrar_only=1 ;;
       --license-accepted) license_accepted=1 ;;
       *) fail 'Unknown argument. Use --help.' ;;
@@ -224,6 +338,10 @@ main() {
   if [[ $license_accepted == 0 ]]; then
     confirm_license
   fi
+  if [[ $shared == 1 ]]; then
+    shared_host_preflight
+    printf "\nShared-server mode: reusing existing Caddy, MariaDB and PHP 8.5.\n" >&3
+  fi
   local panel_host api_host admin_name currency platform_mode answer
   platform_mode=$(choose_platform_mode "$registrar_only")
   section 'Namingo Domains'
@@ -239,6 +357,7 @@ main() {
     [[ $api_host != "$panel_host" ]] && break
     printf 'Use different API and panel hostnames.\n' >&3
   done
+  if [[ $shared == 1 ]]; then shared_caddy_preflight "$api_host" "$panel_host"; fi
   section "Namingo ${platform_mode^} Admin Account"
   admin_name=$(ask_admin_name)
   currency=$(ask_currency)
@@ -250,6 +369,9 @@ main() {
     tls_summary='Both DNS A/AAAA records must point here, and inbound TCP 80/443 must be reachable. Caddy will obtain public HTTPS certificates.'
   fi
   section 'Installation Summary'
+  if [[ $shared == 1 ]]; then
+    printf 'Shared-server installation: existing APT repositories will be reused. Missing packages will be installed without package removals; dependencies may still be updated. Caddy and PHP-FPM will be reloaded.\n\n' >&3
+  fi
   printf 'Install on %s %s:\n  Panel: https://%s\n  API:   https://%s\n  Platform mode: %s\n  Code:  %s\n  Database: namingo_api (local MariaDB)\n  Administrator: %s (%s)\n\n%s\nExisting Caddy sites are preserved.\nProceed with the installation? [y/N]: ' \
     "$ID" "$VERSION_ID" "$panel_host" "$api_host" "$platform_mode" "$APP_DIR" "$admin_name" "$currency" "$tls_summary" >&3
   IFS= read -r answer <&3
@@ -263,27 +385,37 @@ main() {
   trap "$(printf 'rm -rf -- %q' "$work")" EXIT
   trap 'printf "Installation failed near line %s. Review the error above; existing secrets were not replaced.\\n" "$LINENO" >&2' ERR
   export DEBIAN_FRONTEND=noninteractive
-  log 'Installing system packages and configuring package repositories'
+  # Existing registrar hosts already have Surý/Caddy repositories, potentially
+  # with different Signed-By paths. Do not write or replace those in shared mode.
+  local -a apt_options=()
+  if [[ $shared == 1 ]]; then
+    shared_host_preflight
+    shared_caddy_preflight "$api_host" "$panel_host"
+    apt_options=(--no-upgrade --no-remove)
+    log 'Installing missing packages using existing repositories'
+  else
+    log 'Installing system packages and configuring package repositories'
+  fi
   apt-get update
-  apt-get install -y ca-certificates curl gnupg unzip git rsync acl openssl debian-keyring debian-archive-keyring apt-transport-https
-  curl -fsSL --retry 3 https://packages.sury.org/debsuryorg-archive-keyring.deb -o "$work/sury-keyring.deb"
-  dpkg -i "$work/sury-keyring.deb"
-  printf 'deb [signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg] https://packages.sury.org/php/ %s main\n' "$codename" >/etc/apt/sources.list.d/namingo-php.list
-  chmod 0644 /etc/apt/sources.list.d/namingo-php.list
-  curl -fsSL --retry 3 https://dl.cloudsmith.io/public/caddy/stable/gpg.key -o "$work/caddy.key"
-  gpg --batch --yes --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg "$work/caddy.key"
-  curl -fsSL --retry 3 https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt -o /etc/apt/sources.list.d/caddy-stable.list
-  chmod 0644 /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.list.d/caddy-stable.list
-  apt-get update
-  apt-get install -y composer mariadb-client mariadb-server caddy cron fonts-dejavu-core logrotate \
+  apt-get install -y "${apt_options[@]}" ca-certificates curl gnupg unzip git rsync acl openssl debian-keyring debian-archive-keyring apt-transport-https
+  if [[ $shared == 0 ]]; then
+    curl -fsSL --retry 3 https://packages.sury.org/debsuryorg-archive-keyring.deb -o "$work/sury-keyring.deb"
+    dpkg -i "$work/sury-keyring.deb"
+    printf 'deb [signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg] https://packages.sury.org/php/ %s main\n' "$codename" >/etc/apt/sources.list.d/namingo-php.list
+    chmod 0644 /etc/apt/sources.list.d/namingo-php.list
+    curl -fsSL --retry 3 https://dl.cloudsmith.io/public/caddy/stable/gpg.key -o "$work/caddy.key"
+    gpg --batch --yes --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg "$work/caddy.key"
+    curl -fsSL --retry 3 https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt -o /etc/apt/sources.list.d/caddy-stable.list
+    chmod 0644 /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.list.d/caddy-stable.list
+    apt-get update
+  fi
+  apt-get install -y "${apt_options[@]}" composer mariadb-client mariadb-server caddy cron fonts-dejavu-core logrotate \
     php8.5-cli php8.5-common php8.5-fpm php8.5-curl php8.5-mbstring php8.5-mysql \
     php8.5-gmp php8.5-intl php8.5-swoole php8.5-xml php8.5-zip
   php8.5 -r 'foreach (["curl","intl","openssl","pdo_mysql","mbstring","SimpleXML","sodium","swoole","xmlwriter"] as $e) { if (!extension_loaded($e)) { fwrite(STDERR,"Missing extension: $e\n"); exit(1); } }'
   systemctl enable --now mariadb
-  [[ $(db_root --batch --skip-column-names -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='namingo_api'") == 0 ]] \
-    || fail 'Database namingo_api already exists; refusing to replace its data or credentials.'
-  [[ $(db_root --batch --skip-column-names -e "SELECT COUNT(*) FROM mysql.user WHERE User='namingo_api'") == 0 ]] \
-    || fail 'Database user namingo_api already exists; refusing to change its password.'
+  check_database_available
+  if [[ $shared == 1 ]]; then check_api_port; fi
 
   log 'Installing Namingo and PHP dependencies'
   id namingo-api &>/dev/null || useradd --system --user-group --home-dir /var/lib/namingo-api --create-home --shell /usr/sbin/nologin namingo-api
@@ -346,18 +478,26 @@ SQL
   chmod 0644 /etc/php/8.5/fpm/pool.d/namingo-reseller.conf
   php-fpm8.5 -t
   install -m 0644 "$APP_DIR/deploy/namingo-reseller-api.service" /etc/systemd/system/namingo-reseller-api.service
-  install -d -m 0755 /etc/caddy/sites
-  render_caddy "$api_host" "$panel_host" "$dev" >/etc/caddy/sites/namingo-reseller.caddy
-  chmod 0644 /etc/caddy/sites/namingo-reseller.caddy
-  cp -aL /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.before-namingo-$(date +%Y%m%d%H%M%S)"
-  printf '\nimport /etc/caddy/sites/namingo-reseller.caddy\n' >>/etc/caddy/Caddyfile
-  caddy fmt --overwrite /etc/caddy/sites/namingo-reseller.caddy
-  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+  if [[ $shared == 0 ]]; then
+    install -d -m 0755 /etc/caddy/sites
+    render_caddy "$api_host" "$panel_host" "$dev" >/etc/caddy/sites/namingo-reseller.caddy
+    chmod 0644 /etc/caddy/sites/namingo-reseller.caddy
+    cp -aL /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.before-namingo-$(date +%Y%m%d%H%M%S)"
+    printf '\nimport /etc/caddy/sites/namingo-reseller.caddy\n' >>/etc/caddy/Caddyfile
+    caddy fmt --overwrite /etc/caddy/sites/namingo-reseller.caddy
+    caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+  fi
   systemctl daemon-reload
   systemctl enable --now namingo-reseller-api
   systemctl enable php8.5-fpm caddy
-  systemctl restart php8.5-fpm
-  systemctl restart caddy
+  if [[ $shared == 1 ]]; then
+    systemctl reload php8.5-fpm
+    shared_caddy_preflight "$api_host" "$panel_host"
+    install_shared_caddy "$api_host" "$panel_host" "$dev"
+  else
+    systemctl restart php8.5-fpm
+    systemctl restart caddy
+  fi
   for service in mariadb namingo-reseller-api php8.5-fpm caddy; do
     systemctl is-active --quiet "$service" || fail "$service is not running; check its journal."
   done
@@ -398,15 +538,16 @@ bootstrap_require_root() { [[ $EUID -eq 0 ]] || fail 'Run this install as root.'
 
 bootstrap() (
   if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-    printf 'Usage: sudo bash deploy/install.sh [local] [--dev] [--registrar]\n--registrar selects registrar mode without asking.\n--dev uses Caddy internal HTTPS for private hostnames.\nDownloads current main, or uses reseller-main.zip beside this script with local. Temporary source is removed afterward.\n'
+    printf 'Usage: sudo bash deploy/install.sh [local] [--dev] [--registrar] [--shared]\n--shared installs alongside existing Caddy, MariaDB and PHP 8.5 services.\n--registrar selects registrar mode without asking.\n--dev uses Caddy internal HTTPS for private hostnames.\nDownloads current main, or uses reseller-main.zip beside this script with local. Temporary source is removed afterward.\n'
     exit 0
   fi
   local use_archive=0 arg
-  local -a dev_args=() registrar_args=()
+  local -a dev_args=() registrar_args=() shared_args=()
   for arg in "$@"; do
     case $arg in
       local) [[ $use_archive == 0 ]] || fail 'Duplicate local argument.'; use_archive=1 ;;
       --dev) [[ ${#dev_args[@]} == 0 ]] || fail 'Duplicate --dev argument.'; dev_args=(--dev) ;;
+      --shared) [[ ${#shared_args[@]} == 0 ]] || fail 'Duplicate --shared argument.'; shared_args=(--shared) ;;
       --registrar) [[ ${#registrar_args[@]} == 0 ]] || fail 'Duplicate --registrar argument.'; registrar_args=(--registrar) ;;
       *) fail 'Unknown argument. Use --help.' ;;
     esac
@@ -419,11 +560,13 @@ bootstrap() (
     archive=$archive_dir/reseller-main.zip
     [[ -f $archive ]] || fail "Local archive not found: $archive"
     if ! command -v unzip >/dev/null; then
+      [[ ${#shared_args[@]} == 0 ]] || fail 'Install Unzip before using shared local mode.'
       command -v apt-get >/dev/null || fail 'Install Unzip before using local mode.'
       apt-get update
       DEBIAN_FRONTEND=noninteractive apt-get install -y unzip
     fi
   elif ! command -v git >/dev/null || [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
+    [[ ${#shared_args[@]} == 0 ]] || fail 'Install Git and CA certificates before using shared mode.'
     command -v apt-get >/dev/null || fail 'Install Git and CA certificates before running this script.'
     apt-get update
     DEBIAN_FRONTEND=noninteractive apt-get install -y git ca-certificates
@@ -442,7 +585,7 @@ bootstrap() (
   fi
   [[ -f $checkout/deploy/install.sh && -f $checkout/composer.lock ]] \
     || fail 'Source is incomplete; local ZIPs must contain reseller-main/deploy/install.sh and reseller-main/composer.lock.'
-  bash "$checkout/deploy/install.sh" --from-checkout --license-accepted "${dev_args[@]}" "${registrar_args[@]}"
+  bash "$checkout/deploy/install.sh" --from-checkout --license-accepted "${dev_args[@]}" "${registrar_args[@]}" "${shared_args[@]}"
 )
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
