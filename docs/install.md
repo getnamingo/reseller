@@ -104,6 +104,32 @@ bash tests/bootstrap.sh # mocked download/cleanup and child-failure scenarios
 CADDY_BIN=/usr/bin/caddy FPM_BIN=/usr/sbin/php-fpm8.5 bash tests/install.sh
 ```
 
+### Install alongside an existing Caddy-based registrar
+
+On a supported server already running Namingo Registrar with Caddy, local MariaDB
+and PHP 8.5-FPM, use:
+
+```bash
+sudo bash -c 'bash <(wget -qO- https://raw.githubusercontent.com/getnamingo/reseller/main/deploy/install.sh) --shared'
+```
+
+This installs a **new** reseller/One instance in the usual dedicated
+`/opt/namingo-reseller-api` directory and `namingo_api` database. It refuses existing
+reseller data, accounts, deployment files, occupied TCP port 9501, non-Caddy listeners on TCP 80/443, database/user
+conflicts, and existing Caddy hostnames (including wildcard matches). The standard
+local Caddy admin API must be available on port 2019, and its running configuration
+must agree with `/etc/caddy/Caddyfile`. Apache/Nginx and a second reseller/One
+installation on the same host are not supported.
+
+Shared mode reuses existing APT repositories and installs missing packages using
+`--no-upgrade --no-remove` (dependencies and package hooks may still affect running services).
+It backs up the Caddyfile, validates the combined configuration, appends the two
+new site blocks and reloads Caddy and PHP-FPM rather than explicitly restarting
+them. A failed Caddy reload restores the original Caddyfile. Schedule a maintenance
+window and take a backup, especially before future upgrades, which still restart
+shared PHP-FPM. The two new hostnames must point to the server. The flag also
+works with `local`, `--registrar` and `--dev`.
+
 ### Install or upgrade from a local ZIP
 
 Put GitHub's `reseller-main.zip` beside the saved `install.sh` or `upgrade.sh`. The ZIP must contain the `reseller-main/` directory with the repository files beneath it:
