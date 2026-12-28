@@ -1,16 +1,98 @@
 # Namingo Reseller
 
-**Namingo Reseller** is a modern, self-hosted domain reseller platform that enables ICANN-accredited registrars and other domain registrars to launch and manage their own reseller channel.
+A self-hosted domain reseller platform that enables ICANN-accredited registrars and other domain registrars to launch and manage their own reseller channels.
 
 [![StandWithUkraine](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/badges/StandWithUkraine.svg)](https://github.com/vshymanskyy/StandWithUkraine/blob/main/docs/README.md)
 
 [![SWUbanner](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/banner2-direct.svg)](https://github.com/vshymanskyy/StandWithUkraine/blob/main/docs/README.md)
 
-Built for registrars looking to expand their distribution network, Namingo Reseller provides a complete API and web-based control panel for managing resellers, domain registrations, pricing, account balances, and transactions.
+## Introduction
 
-The platform supports multiple registry connections, flexible reseller-specific pricing, prepaid wallets, automated domain provisioning, and secure transaction processing. Registrars retain full control over their infrastructure, registry credentials, reseller relationships, and business operations.
+**Namingo Reseller** is a self-hosted domain reseller management platform built for ICANN-accredited and other domain registrars. It helps you expand your distribution network, manage reseller accounts, automate domain provisioning, and control pricing and transactions through an integrated web panel and API.
 
-Powered by PHP 8.5 and Swoole, Namingo Reseller is designed for performance, reliability, and straightforward self-hosted deployment.
+## Features
+
+- **Reseller Management**: Manages reseller accounts, registry access, TLD permissions, account balances, and administrative roles.
+
+- **Domain Lifecycle Management**: Supports domain registrations, renewals, transfers, deletions, restorations, contact management, nameservers, and DNSSEC, including bulk operations.
+
+- **Multi-Registry EPP Connectivity**: Connects to multiple gTLD and ccTLD registries through [Namingo EPP Client](https://github.com/getnamingo/epp-client), with support for registry-specific extensions.
+
+- **Flexible Pricing**: Configures registration, renewal, transfer, and restoration prices per registry, TLD, registration period, and reseller.
+
+- **Premium Domain Support**: Provides automated premium domain detection, fee quotations, and configurable markups through supported EPP Fee Extensions.
+
+- **Wallet & Payment Management**: Supports prepaid reseller balances, transaction holds, automated settlement, manual deposits, and Stripe payments.
+
+- **Automated Invoicing**: Generates monthly invoices and purchase documents, with PDF downloads, company billing profiles, VAT management, and email delivery.
+
+- **REST API**: Provides authenticated access to domain provisioning, account management, pricing, and transactions for third-party integrations.
+
+- **Billing Platform Integrations**: Includes registrar integrations for [WHMCS](plugins/whmcs/README.md) and [FOSSBilling](plugins/fossbilling/README.md), alongside a standalone [PHP API client](plugins/php-client/README.md).
+
+- **Automated Renewals**: Provides domain expiration monitoring, renewal reminders, and automatic domain renewals.
+
+- **DNS Management**: Supports integrated DNS hosting and record management through multiple DNS providers using Cardo.
+
+- **Trademark Clearinghouse (TMCH) Integration**: Implements TMCH Claims verification and Claims-based domain registration.
+
+- **Registrar Compliance Integration**: Integrates with Namingo Registrar for RDAP, WHOIS, registration data escrow, RDRP, ERRP, and registrant contact verification workflows.
+
+- **Registrant Contact Relay**: Provides a public contact form for communicating with domain registrants without exposing their personal information.
+
+- **Support Ticket System**: Includes integrated customer support with ticket categories, priorities, assignments, and email notifications.
+
+- **Account Security**: Supports authenticator apps, passkeys, recovery codes, dedicated API credentials, rate limiting, and encrypted registry credentials.
+
+- **Transaction Integrity**: Implements idempotent API operations, durable job processing, audit records, and reconciliation of uncertain registry transactions.
+
+- **Registrar Mode (Namingo One)**: Supports direct-to-customer domain sales through an integrated public storefront, domain search, shopping cart, and customer control panel.
+
+- **ICANN MoSAPI Monitoring**: Provides integrated access to ICANN MoSAPI monitoring in registrar mode.
+
+## Documentation
+
+- [Installation and upgrades](docs/install.md) — server setup, registry configuration, pricing, migrations, backups and recovery.
+- [API reference and operations](docs/api.md) — authentication, commands, examples, self-service endpoints, deposits, ownership and job lifecycle.
+- [Reseller and administration panel](docs/panel.md) — panel setup, reseller accounts, registries/TLDs, prices, deposits and jobs.
+
+### Installation
+
+**Minimum requirement:** a VPS running Ubuntu 26.04 or Debian 13, with at least 1 CPU core, 2 GB RAM, and 10 GB hard drive space.
+
+The recommended way to install Namingo Reseller is with the automated installer:
+
+```bash
+bash <(wget -qO- https://namingo.org/reseller-install.sh)
+```
+
+For additional help, see the [installation guide](docs/install.md).
+
+### Upgrade
+
+Upgrade Namingo Reseller to the latest release:
+
+```bash
+bash <(wget -qO- https://namingo.org/reseller-upgrade.sh)
+```
+
+## Support
+
+Need help, found a bug, or have an idea for Namingo Reseller?
+
+- **Email:** [help@namingo.org](mailto:help@namingo.org)
+- **Discord:** Join the community on [Discord](https://discord.gg/97R9VCrWgc)
+- **GitHub Issues:** Report bugs or request features in [GitHub Issues](https://github.com/getnamingo/reseller/issues)
+
+Questions, feedback, and contributions are always welcome.
+
+## Support This Project
+
+If you find Namingo Reseller useful, consider donating:
+
+- [Donate via Stripe](https://donate.stripe.com/7sI2aI4jV3Offn28ww)
+- BTC: `bc1q9jhxjlnzv0x4wzxfp8xzc6w289ewggtds54uqa`
+- ETH: `0x330c1b148368EE4B8756B176f1766d52132f0Ea8`
 
 ## License
 
@@ -31,45 +113,3 @@ are licensed separately under the [Apache License 2.0](LICENSE-APACHE-2.0).
 Use of the plugins does not grant rights to use the core commercially.
 
 Third-party dependencies remain under their respective licenses.
-
-## Documentation
-
-- [Installation and upgrades](docs/install.md) — server setup, registry configuration, pricing, migrations, backups and recovery.
-- [API reference and operations](docs/api.md) — authentication, commands, examples, self-service endpoints, deposits, ownership and job lifecycle.
-- [Reseller and administration panel](docs/panel.md) — panel setup, reseller accounts, registries/TLDs, prices, deposits and jobs.
-
-## Installation
-
-For a fresh **Ubuntu 26.04** or **Debian 13** server with Wget installed, point separate API and panel hostnames at the server and allow inbound TCP 80/443, then run:
-
-```bash
-sudo bash -c 'bash <(wget -qO- https://raw.githubusercontent.com/getnamingo/reseller/main/deploy/install.sh)'
-```
-
-The script clones current `main` into a temporary directory, runs the installer from that checkout, and removes it on completion or failure. Git and CA certificates are installed automatically if needed. The interactive installer configures PHP/Swoole/FPM, MariaDB, Caddy HTTPS, application secrets and the first administrator. It is for fresh reseller/One installations only. For an existing Caddy-based registrar server, use the [shared-server installation mode](docs/install.md#install-alongside-an-existing-caddy-based-registrar) (`--shared`). See the [full installation guide](docs/install.md#ubuntu-2604-and-debian-13-installation) for requirements, manual setup and post-install configuration.
-
-## Upgrade
-
-For an installer-created deployment, run:
-
-```bash
-sudo bash -c 'bash <(wget -qO- https://raw.githubusercontent.com/getnamingo/reseller/main/deploy/upgrade.sh)'
-```
-
-The script clones current `main` into a temporary directory and removes that checkout after the upgrade, including on failure. Review the incoming code and schedule brief API/PHP-FPM downtime. The script preserves configuration, backs up code and database, and runs migrations. Read the [upgrade and recovery instructions](docs/install.md#upgrade-an-installer-created-demo) first; custom deployments should follow the [manual migration and ownership guidance](docs/install.md#object-ownership-and-upgrading-existing-installations).
-
-To use a downloaded GitHub ZIP, put `reseller-main.zip` beside the saved `install.sh` or `upgrade.sh` (the ZIP must contain the `reseller-main/` directory), then run:
-
-```bash
-sudo bash /path/to/install.sh local
-# Or, for an existing installation:
-sudo bash /path/to/upgrade.sh local
-```
-
-Local mode extracts into a temporary directory, runs the ZIP's installer/upgrader, and removes the extracted files afterward. It keeps the original ZIP and skips Git cloning. Package and Composer downloads still run as usual.
-
-## Integrations
-
-- [Standalone PHP API client](plugins/php-client/README.md)
-- [WHMCS registrar module](plugins/whmcs/README.md)
-- [FOSSBilling registrar adapter](plugins/fossbilling/README.md)
