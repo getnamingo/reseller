@@ -25,6 +25,8 @@ set -eu
 if [[ $BOOTSTRAP_TEST_SCRIPT == install ]]; then [[ $1 == --license-accepted ]]; shift; fi
 if [[ $BOOTSTRAP_TEST_SCENARIO == registrar ]]; then
   [[ $# == 1 && $1 == --registrar ]]
+elif [[ $BOOTSTRAP_TEST_SCENARIO == shared ]]; then
+  [[ $# == 1 && $1 == --shared ]]
 else
   [[ $# == 0 ]]
 fi
@@ -36,7 +38,7 @@ esac
 CHILD
   }
   export BOOTSTRAP_TEST_WORK=$work BOOTSTRAP_TEST_SCENARIO=$scenario BOOTSTRAP_TEST_SCRIPT=$script
-  if [[ $scenario == registrar ]]; then bootstrap --registrar; else bootstrap; fi
+  if [[ $scenario == registrar ]]; then bootstrap --registrar; elif [[ $scenario == shared ]]; then bootstrap --shared; else bootstrap; fi
   exit
 fi
 
@@ -47,7 +49,8 @@ check() { "$@" || { printf 'FAIL: %s\n' "$*" >&2; exit 1; }; checks=$((checks + 
 for script in install upgrade; do
   check bash -n "$root/deploy/$script.sh"
   check bash "$root/deploy/$script.sh" --help
-  for scenario in success registrar child-failure clone-failure incomplete signal; do
+  for scenario in success registrar shared child-failure clone-failure incomplete signal; do
+    [[ $scenario != shared || $script == install ]] || continue
     dir=$work/$script-$scenario
     mkdir "$dir"
     set +e
@@ -55,7 +58,7 @@ for script in install upgrade; do
     status=$?
     set -e
     case $scenario in
-      success|registrar) check test "$status" = 0 ;;
+      success|registrar|shared) check test "$status" = 0 ;;
       child-failure) check test "$status" = 23 ;;
       clone-failure) check test "$status" = 17 ;;
       incomplete) check test "$status" != 0 ;;
