@@ -98,8 +98,14 @@ final class EppWorker
             $lockAcquired = true;
 
             $validationId = $request['validation_id'] ?? null;
+            $errpDns = $request['errp_dns'] ?? null;
             if ($validationId !== null) {
                 ValidationEpp::authorize($pdo, $validationId, $job['registry_id'], $job['reseller_id'], $job['command'], $request['params']);
+            } elseif ($errpDns !== null) {
+                ErrpDnsEpp::authorize($pdo, $errpDns, $job['registry_id'], $job['reseller_id'], $job['command'], $request['params']);
+                $config['loginExtensions'] ??= ['urn:ietf:params:xml:ns:rgp-1.0'];
+                $secDns = 'urn:ietf:params:xml:ns:secDNS-1.1';
+                if (!in_array($secDns, $config['loginExtensions'], true)) { $config['loginExtensions'][] = $secDns; }
             } else {
                 $access = $pdo->prepare("SELECT 1 FROM reseller_registries rr JOIN registries r ON r.id = rr.registry_id
                     JOIN resellers u ON u.id = rr.reseller_id
@@ -117,7 +123,7 @@ final class EppWorker
             }
             CommandCatalog::validateParams($job['command'], $request['params'], $profile);
             $fees = [];
-            $tmch = $validationId === null
+            $tmch = $validationId === null && $errpDns === null
                 ? Access::domains($pdo, $job['registry_id'], $job['reseller_id'], $job['command'], $request['params'], $fees) : [];
             $priced = (CommandCatalog::requiresPrice($job['command']) || $job['command'] === 'domain.create_dnssec')
                 && ($job['command'] !== 'domain.transfer' || $request['params']['op'] === 'request');
@@ -130,7 +136,7 @@ final class EppWorker
                 Premium::login($config, $settings);
             }
             Ownership::authorize($pdo, $job['registry_id'], $job['reseller_id'], $job['command'],
-                $request['params'], $profile, $jobId, false, $validationId !== null);
+                $request['params'], $profile, $jobId, false, $validationId !== null || $errpDns !== null);
 
             $current = $pdo->prepare('SELECT status FROM epp_jobs WHERE id = ?');
             $current->execute([$jobId]);
@@ -139,6 +145,9 @@ final class EppWorker
             }
             $connectionStarted = true;
             $raw = self::withConnection($profile, $config, static function ($epp) use ($pdo, $job, $request, $config, $tmch, $fees, &$commandAttempted) {
+                if (isset($request['errp_dns'])) {
+                    return ErrpDnsEpp::execute($pdo, $epp, $config['login']['clID'], $job, $request, $commandAttempted);
+                }
                 if (isset($request['validation_id'])) {
                     return ValidationEpp::execute($pdo, $epp, $config['login']['clID'], $job, $request, $commandAttempted);
                 }
@@ -180,7 +189,7 @@ final class EppWorker
             $eppCode = isset($result['code']) && is_numeric($result['code']) ? (int) $result['code'] : null;
 
             $status = Lifecycle::status($job['command'], $request['params'], $result);
-            if (isset($request['validation_id']) && $job['command'] === 'domain.update_status'
+            if ((isset($request['errp_dns']) || (isset($request['validation_id']) && $job['command'] === 'domain.update_status'))
                 && in_array($status, ['succeeded', 'pending'], true) && $eppCode !== 1000) {
                 $status = 'unknown'; // An unconfirmed policy write must not be replayed or claimed as our status.
             }

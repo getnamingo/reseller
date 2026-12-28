@@ -533,7 +533,8 @@ against the verified customer records before resuming deposits.
 For a separate Reseller VPS, keep `PLATFORM_MODE=reseller`. Set
 `RESELLER_REGISTRANT_SERVICES=true` in Reseller's `.env` and restart the API
 and panel workers. This enables the [contact relay](panel.md#public-registrant-contact-relay)
-and validation bridge. The default is off. Registrar mode keeps both services.
+and the local validation and ERRP bridges. The default is off. Registrar mode
+already enables these services.
 For the contact form, configure panel SMTP and set Registrar's
 `rdds.reseller.contact_url` to `https://panel.example.com/contact`.
 
@@ -561,6 +562,24 @@ on the Reseller VPS. Leave the main Registrar's billing backend and jobs unchang
    and annual reminders daily. Schedule each job once per database. Leave
    Registrar's full scheduler off on this host. Remove this cron file before
    disabling the bridge and reconcile any outstanding validation holds.
+
+## ERRP DNS interruption for ONE
+
+Use the matching Registrar ONE automation on the host running Reseller in
+either mode. Keep the main billing installation's DNS job on its own database.
+Deploy and test the [interruption service](https://github.com/getnamingo/registrar/blob/main/docs/configuration.md#8-configure-errp-dns-interruption)
+before setting `errp.nameservers` in the local `automation/config.php`.
+Grant the ONE automation account read access to `one_validation_scope` and
+`registries.enabled` in addition to its feed and notification grants.
+Uncomment the five-minute `errp_dns.php` entry in the sample cron file once
+configured. Run it once per database. Leave `errp_notify.php` off.
+
+Registrar calls `bin/manage.php errp:epp` and `errp:job` locally. Only active
+gTLDs in the escrow scope qualify. The worker checks the paid expiration,
+owner and saved DNS state before changes. Customer DNS changes wait for
+restoration. Renewals remain available. Keep the worker, feed sync and
+automation running until all interruptions are restored or reconciled.
+Review unknown EPP outcomes before resolving the affected jobs.
 
 ## Registrar validation EPP bridge
 
