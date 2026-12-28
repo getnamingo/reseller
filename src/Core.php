@@ -797,6 +797,7 @@ final class Ownership
             $row = $stmt->fetch();
             if (!$validation && $type === 'domain') {
                 ValidationEpp::protect($pdo, $registry, $reseller, $name, $command, $params);
+                ErrpDnsEpp::protect($pdo, $registry, $reseller, $name, $command);
             }
             $followup = false;
             if ($row !== false && $row['reseller_id'] === $reseller && $row['job_id'] !== null && $row['job_id'] !== $jobId) {
@@ -929,6 +930,7 @@ final class Ledger
         ?array $quote = null,
         ?int $validationId = null,
         mixed $thinRegistrant = null,
+        ?array $errpDns = null,
     ): array {
         if (preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/D', $idempotencyKey) !== 1) {
             throw new ApiException(422, 'invalid_idempotency_key', 'Idempotency-Key must contain 8-128 safe ASCII characters.');
@@ -937,6 +939,9 @@ final class Ledger
         $request = ['registry_uuid' => $registryId, 'command' => $command, 'params' => $params];
         if ($validationId !== null) {
             $request['validation_id'] = $validationId;
+        }
+        if ($errpDns !== null) {
+            $request['errp_dns'] = $errpDns;
         }
         if (isset($quote['renewal_expiry'])) {
             $request['renewal_expiry'] = $quote['renewal_expiry'];
@@ -964,6 +969,8 @@ final class Ledger
             }
             if ($validationId !== null) {
                 $profile = ValidationEpp::authorize($pdo, $validationId, $registryId, $resellerId, $command, $params);
+            } elseif ($errpDns !== null) {
+                $profile = ErrpDnsEpp::authorize($pdo, $errpDns, $registryId, $resellerId, $command, $params)['profile'];
             } else {
                 $access = $pdo->prepare(
                     'SELECT r.profile FROM registries r JOIN reseller_registries rr ON rr.registry_id = r.id
@@ -976,11 +983,11 @@ final class Ledger
             }
 
             CommandCatalog::validateParams($command, $params);
-            if ($validationId === null) {
+            if ($validationId === null && $errpDns === null) {
                 Access::domains($pdo, $registryId, $resellerId, $command, $params);
             }
             $jobId = Util::uuid();
-            $parentJob = Ownership::authorize($pdo, $registryId, $resellerId, $command, $params, $profile, $jobId, true, $validationId !== null);
+            $parentJob = Ownership::authorize($pdo, $registryId, $resellerId, $command, $params, $profile, $jobId, true, $validationId !== null || $errpDns !== null);
             $acquiring = in_array($command, ['domain.create', 'domain.create_dnssec'], true)
                 || ($command === 'domain.transfer' && $params['op'] === 'request');
             if ($profile === 'VRSN' && $acquiring) {

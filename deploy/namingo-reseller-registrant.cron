@@ -3,3 +3,5 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Optional. Install only after configuring the local ONE driver in docs/install.md.
 */15 * * * * namingo-api cd /opt/registrar-reseller/automation && /usr/bin/php8.5 validation.php
 35 0 * * * namingo-api cd /opt/registrar-reseller/automation && flock -n wdrp.php /usr/bin/php8.5 wdrp.php
+# Enable after testing the interruption service and configuring errp.nameservers.
+# */5 * * * * namingo-api cd /opt/registrar-reseller/automation && /usr/bin/php8.5 errp_dns.php

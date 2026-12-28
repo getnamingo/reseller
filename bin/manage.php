@@ -31,6 +31,7 @@ use Namingo\ResellerApi\Ownership;
 use Namingo\ResellerApi\RegistrationFeed;
 use Namingo\ResellerApi\Support;
 use Namingo\ResellerApi\Util;
+use Namingo\ResellerApi\ErrpDnsEpp;
 use Namingo\ResellerApi\ValidationEpp;
 
 $command = $argv[1] ?? 'help';
@@ -88,6 +89,8 @@ Namingo Reseller EPP API management
   php bin/manage.php deposit:reject DEPOSIT_UUID
   php bin/manage.php validation:epp STATE_ID REQUEST_UUID info|add|rem [clientHold|clientTransferProhibited]
   php bin/manage.php validation:job JOB_UUID
+  php bin/manage.php errp:epp DOMAIN_ID STATE_ID REQUEST_UUID COMMAND JSON_PARAMS
+  php bin/manage.php errp:job JOB_UUID
   php bin/manage.php job:mark-unknown JOB_UUID
   php bin/manage.php job:resolve JOB_UUID charge|release
 
@@ -541,6 +544,19 @@ try {
         case 'support:notify':
             $sent = Support::notifyPending($pdo);
             if ($sent > 0) { echo "Sent {$sent} support notification(s).\n"; }
+            break;
+
+        case 'errp:epp':
+            $domainId = filter_var($arg(2, 'DOMAIN_ID'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $stateId = filter_var($arg(3, 'STATE_ID'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+            if ($domainId === false || $stateId === false) { throw new RuntimeException('Invalid ERRP domain or state ID.'); }
+            $created = ErrpDnsEpp::queue($pdo, $domainId, $stateId, $uuid($arg(4, 'REQUEST_UUID'), 'REQUEST_UUID'),
+                $arg(5, 'COMMAND'), json_decode($arg(6, 'JSON_PARAMS'), true, 16, JSON_THROW_ON_ERROR));
+            echo Util::json($created) . PHP_EOL;
+            break;
+
+        case 'errp:job':
+            echo Util::json(ErrpDnsEpp::result($pdo, $uuid($arg(2, 'JOB_UUID'), 'JOB_UUID'))) . PHP_EOL;
             break;
 
         case 'validation:epp':
