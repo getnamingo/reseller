@@ -423,7 +423,7 @@ The hourly renewal job refreshes expiry dates for managed domains through the
 registry. With `PANEL_MAIL_FROM` and the existing `SMTP_*` settings configured,
 it sends renewal reminders around 30 and 7 days before expiry, plus a notice
 with renewal and restore instructions within five days after expiry.
-In registrar mode, for gTLDs in the registration feed, the schedule uses the
+In both modes, for gTLDs in the registration feed, the schedule uses the
 registrar's expiration timestamp and the registrant's email, not any later
 registry auto-renewal date. Pending renewals, suspended customer accounts
 and retained deleted registrations do not suppress an applicable expiration
@@ -434,19 +434,20 @@ pre-expiration catch-up notice fell outside the
 [ERRP timing window](https://www.icann.org/en/contracted-parties/consensus-policies/expired-registration-recovery-policy/expired-registration-recovery-policy-28-02-2013-en)
 (26–35 days and 4–10 days before expiration). Do not schedule Namingo
 Registrar's separate ERRP notification job for ONE.
-For other TLDs and reseller mode, the schedule uses the confirmed registry
-expiry and account email. Each notice remains deduplicated by expiry cycle;
-late imports or outages receive a catch-up reminder when still possible.
+In reseller mode, gTLD notices direct registrants to their domain provider
+for renewal or restoration. For other TLDs, the schedule uses the confirmed
+registry expiry and account email. Each notice remains deduplicated by expiry cycle.
+Late imports or outages receive a catch-up reminder when still possible.
 Configure SMTP and monitor successful delivery and feed synchronization.
 Use the language of the registration agreement for the notice text.
 This implements the expiration **notifications** in ERRP; DNS interruption
 and the wider recovery policy remain separate. Run `php tests/errp_reminders.php`
 with the usual disposable MariaDB test settings.
 
-In reseller mode, **Account → Renewal and expiration emails** can turn these
-reminders off for that account. If you turn them off, you must send renewal and
-expiration notices to your customers yourself. The setting applies to scheduled
-reminders. Automatic renewal continues to send its own result and funding notices.
+In reseller mode, **Account → Renewal and expiration emails** controls
+account reminders for other TLDs only. If you turn them off, you must send renewal
+and expiration notices for those domains yourself. Registrant notices for gTLDs
+remain enabled. Automatic renewal continues to send its own result and funding notices.
 
 In either mode, set **Account → Automatic domain renewal** to **On** to renew
 eligible domains for one year from wallet credit during the final seven days

@@ -524,8 +524,9 @@ php bin/manage.php domain:registrant REGISTRY_UUID example.com RESELLER_UUID - <
 php bin/manage.php domain:registrant REGISTRY_UUID direct.com RESELLER_UUID account
 ```
 
-The account option follows subsequent account edits. In registrar mode the feed also
-supplies validation, reminders and the contact relay. Sync the registrations and check
+The account option follows subsequent account edits. The feed supplies gTLD renewal
+reminders in both modes and also supports validation and the contact relay in
+registrar mode. Sync the registrations and check
 the private export against the verified customer records before resuming deposits.
 
 ## Registrar validation EPP bridge

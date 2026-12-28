@@ -300,25 +300,6 @@ final class DomainRenewals
     /** Scheduled notices use the customer term, not the registry's auto-renewed expiry. */
     private static function reminderDomains(): string
     {
-        $join = '';
-        $expiry = 'o.domain_expires_on';
-        $instant = $id = 'NULL';
-        $email = 'r.email';
-        $eligible = "o.domain_state = 'active' AND o.job_id IS NULL AND r.status = 'active'
-            AND o.expiry_checked_at >= UTC_TIMESTAMP(6) - INTERVAL 1 DAY";
-        if (Config::get('PLATFORM_MODE') === 'registrar') {
-            $join = "LEFT JOIN registry_tlds t ON t.registry_id = o.registry_id
-                    AND t.tld = SUBSTRING_INDEX(o.object_name, '.', -1) AND t.escrow_required = TRUE
-                LEFT JOIN one_registration_feed f ON t.registry_id IS NOT NULL AND f.registry_id = o.registry_id
-                    AND f.domain_name = o.object_name AND f.reseller_id = o.reseller_id";
-            $expiry = 'IF(t.registry_id IS NOT NULL, DATE(f.registrar_expires_at), o.domain_expires_on)';
-            $instant = 'f.registrar_expires_at';
-            $id = 'f.automation_id';
-            $email = 'IF(t.registry_id IS NOT NULL, f.registrant_email, r.email)';
-            // A pending renewal, suspended account or retained deletion must not suppress ERRP.
-            $eligible = "t.registry_id IS NOT NULL OR ({$eligible})";
-        }
-
         $reminders = self::remindersSql();
         return "SELECT d.*, DATEDIFF(d.expires_on, UTC_DATE()) AS days_left, CASE
             WHEN d.registrar_expires_at IS NOT NULL AND d.registrar_expires_at <= UTC_TIMESTAMP(6) THEN
@@ -328,10 +309,22 @@ final class DomainRenewals
             WHEN d.domain_state = 'active' AND d.expires_on BETWEEN UTC_DATE() + INTERVAL 8 DAY AND UTC_DATE() + INTERVAL 30 DAY THEN 'month_notice_at'
             END AS notice_column
             FROM (SELECT o.reseller_id, o.registry_id, o.object_name AS domainname, o.domain_state,
-                {$expiry} AS expires_on, {$instant} AS registrar_expires_at, {$id} AS automation_id, {$email} AS email
-                FROM object_ownership o JOIN resellers r ON r.id = o.reseller_id {$join}
-                WHERE o.object_type = 'domain' AND o.active = 1 AND r.role = 1 AND {$reminders} AND ({$eligible})
+                IF(t.registry_id IS NOT NULL, DATE(f.registrar_expires_at), o.domain_expires_on) AS expires_on,
+                f.registrar_expires_at, f.automation_id, IF(t.registry_id IS NOT NULL, f.registrant_email, r.email) AS email
+                FROM object_ownership o JOIN resellers r ON r.id = o.reseller_id
+                LEFT JOIN registry_tlds t ON t.registry_id = o.registry_id
+                    AND t.tld = SUBSTRING_INDEX(o.object_name, '.', -1) AND t.escrow_required = TRUE
+                LEFT JOIN one_registration_feed f ON t.registry_id IS NOT NULL AND f.registry_id = o.registry_id
+                    AND f.domain_name = o.object_name AND f.reseller_id = o.reseller_id
+                WHERE o.object_type = 'domain' AND o.active = 1 AND r.role = 1
+                AND (t.registry_id IS NOT NULL OR ({$reminders} AND o.domain_state = 'active' AND o.job_id IS NULL
+                    AND r.status = 'active' AND o.expiry_checked_at >= UTC_TIMESTAMP(6) - INTERVAL 1 DAY))
             ) d";
+    }
+
+    private static function resellerRegistrant(array $domain): bool
+    {
+        return isset($domain['automation_id']) && Config::get('PLATFORM_MODE', 'reseller') === 'reseller';
     }
 
     private function sendNotices(): void
@@ -352,7 +345,15 @@ final class DomainRenewals
             $expiry = $domain['registrar_expires_at'] === null
                 ? $domain['expires_on'] : substr($domain['registrar_expires_at'], 0, 19);
             $name = $domain['domainname'];
-            if ($domain['notice_column'] === 'expired_notice_at') {
+            if (self::resellerRegistrant($domain)) {
+                $expired = $domain['notice_column'] === 'expired_notice_at';
+                $this->notice($domain, $domain['notice_column'], $expired ? 'Domain expired' : 'Domain renewal reminder',
+                    $expired
+                        ? "Your domain {$name} expired on {$expiry} (UTC). Contact your domain provider immediately to renew it. "
+                            . "If renewal is no longer available, ask your provider to restore the domain. Additional fees may apply."
+                        : "Your domain {$name} is scheduled to expire on {$expiry} (UTC). Contact your domain provider before that date "
+                            . "to renew it and avoid service interruption. If you have already renewed, no further action is required.");
+            } elseif ($domain['notice_column'] === 'expired_notice_at') {
                 $this->notice($domain, 'expired_notice_at', 'Domain expired',
                     "Your domain {$name} expired on {$expiry} (UTC). Its services may be interrupted or the registration may already be deleted.\n\n"
                     . "To keep the domain, sign in using the link below, open Renew domain, choose a renewal period and complete the renewal. "
@@ -439,7 +440,7 @@ final class DomainRenewals
         try {
             $mail = Smtp::create();
             $mail->Timeout = 10;
-            $sender = isset($domain['notice_column']) && Config::get('PLATFORM_MODE') === 'registrar'
+            $sender = isset($domain['automation_id']) || (isset($domain['notice_column']) && Config::get('PLATFORM_MODE') === 'registrar')
                 ? Config::get('INVOICE_SELLER_NAME', 'Domain Registrar') : 'Namingo';
             $mail->setFrom(Config::required('PANEL_MAIL_FROM'), $sender);
             if (isset($domain['automation_id']) && !filter_var($domain['email'], FILTER_VALIDATE_EMAIL)) {
@@ -447,7 +448,8 @@ final class DomainRenewals
             }
             $mail->addAddress($domain['email']);
             $mail->Subject = $subject . ' · ' . $domain['domainname'];
-            $mail->Body = $message . "\n\n" . rtrim(Config::required('PANEL_ORIGIN'), '/') . $path . "\n";
+            $mail->Body = self::resellerRegistrant($domain) ? $message . "\n"
+                : $message . "\n\n" . rtrim(Config::required('PANEL_ORIGIN'), '/') . $path . "\n";
             if (!($this->send === null ? $mail->send() : ($this->send)($mail))) {
                 throw new RuntimeException('Email delivery failed.');
             }

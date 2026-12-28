@@ -154,17 +154,26 @@ try {
     check(!isset($mail['paid.com']) && $mail['changed.com'][0][0] === 'changed@example.test',
         'The paid term and registrant are checked again immediately before sending');
 
-    // Reseller mode retains the prior scope and explicit opt-out.
     $_ENV['PLATFORM_MODE'] = 'reseller';
-    $add('reseller.com', $thin, $owner, 7, gmdate('Y-m-d H:i:s', time() + 370 * 86400));
+    $add('monthly-resale.com', $thin, $owner, 395, $month);
+    $pdo->exec("UPDATE one_registration_snapshots SET thin_registrant = 'contact' WHERE domain_name = 'monthly-resale.com'");
+    $add('weekly-resale.com', $thick, $owner, 372, $week);
+    $add('expired-resale.com', $thick, $suspended, 365, $expired, 'holder@example.test', 'deleted');
+    $add('muted.uk', $thick, $owner, 7, null);
     $job->run();
-    check(!isset($mail['reseller.com']), 'Reseller opt-out remains effective');
+    check($mail['monthly-resale.com'][0][0] === 'holder@example.test' && str_contains($mail['monthly-resale.com'][0][1], $month)
+        && $mail['weekly-resale.com'][0][0] === 'holder@example.test' && !str_contains($mail['weekly-resale.com'][0][1], $_ENV['PANEL_ORIGIN']),
+        'Reseller opt-out cannot suppress gTLD registrant notices or send holders to the reseller panel');
+    check($mail['expired-resale.com'][0][0] === 'holder@example.test' && str_contains($mail['expired-resale.com'][0][1], 'restore')
+        && (int)$pdo->query("SELECT COUNT(*) FROM one_registrar_notifications WHERE domain = 'expired-resale.com'
+            AND type = 'errp_expired' AND recipient = 'holder@example.test'")->fetchColumn() === 1,
+        'Reseller mode archives the post-expiry notice and gives the registrant recovery instructions');
+    check(!isset($mail['muted.uk']), 'Reseller opt-out still suppresses ccTLD account reminders');
     $pdo->prepare('UPDATE resellers SET renewal_reminders = 1 WHERE id = ?')->execute([$owner]);
     $job->run();
-    check(isset($mail['reseller.com']) && $mail['reseller.com'][0][0] === 'active@example.test',
-        'Reseller reminders still use the registry date and customer account');
-    check($pdo->query("SELECT COUNT(*) FROM one_registrar_notifications WHERE domain = 'reseller.com'")->fetchColumn() == 0,
-        'Reseller notices do not enter the registrar audit archive');
+    check($mail['muted.uk'][0][0] === 'active@example.test' && count($mail['weekly-resale.com']) === 1
+        && !isset($mail['missing.com']) && !isset($mail['no-contact.com']) && !isset($mail['renewed.com']),
+        'Account reminders resume only outside gTLD scope, without duplicates or fallback for missing registrant data');
 } finally {
     $admin->exec("DROP DATABASE `$db`");
 }
