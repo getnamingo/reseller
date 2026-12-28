@@ -145,16 +145,24 @@ $secret = static function (string $prompt): string {
     return rtrim($value, "\r\n");
 };
 
-$newPassword = static function () use ($secret): string {
-    $first = $secret('Password (minimum 14 characters): ');
-    $second = $secret('Confirm password: ');
-    if (!hash_equals($first, $second)) {
-        throw new RuntimeException('Passwords do not match.');
-    }
-    if (strlen($first) < 14 || strlen($first) > 1024) {
-        throw new RuntimeException('Password must contain 14-1024 bytes.');
-    }
-    return $first;
+$newPassword = static function (bool $retryInteractive = false) use ($secret): string {
+    // Only the installer opts into retries; piped input and other commands fail as before.
+    $retry = $retryInteractive && function_exists('stream_isatty') && stream_isatty(STDIN);
+    do {
+        $first = $secret($retry ? 'Enter administrator password (14-1024 bytes): ' : 'Password (minimum 14 characters): ');
+        $second = $secret($retry ? 'Confirm administrator password: ' : 'Confirm password: ');
+        if (!hash_equals($first, $second)) {
+            $error = 'Passwords do not match.';
+        } elseif (strlen($first) < 14 || strlen($first) > 1024) {
+            $error = 'Password must contain 14-1024 bytes.';
+        } else {
+            return $first;
+        }
+        if (!$retry) {
+            throw new RuntimeException($error);
+        }
+        fwrite(STDERR, $error . ' Please try again.' . PHP_EOL);
+    } while (true);
 };
 
 $readConfig = static function (string $source): array {
@@ -226,7 +234,7 @@ try {
             if (preg_match('/^[A-Z]{3}$/D', $currency) !== 1) {
                 throw new RuntimeException('Currency must be a three-letter ISO code.');
             }
-            $password = $newPassword();
+            $password = $newPassword(($argv[4] ?? '') === '--installer');
             $resellerId = Util::uuid();
             $pdo->beginTransaction();
             try {

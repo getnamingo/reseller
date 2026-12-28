@@ -62,6 +62,27 @@ check grep -Fxq 'api.lab.test {' "$work/Caddyfile.dev"
 check grep -Fxq 'panel {' "$work/Caddyfile.dev"
 check grep -Fxq '        env HTTPS on' "$work/Caddyfile.dev"
 check test "$(choose_platform_mode 1)" = registrar
+# Prompts use a read/write terminal (fd 3), so exercise them through a pseudo-TTY.
+if command -v script >/dev/null && command -v timeout >/dev/null; then
+  export INSTALLER_TEST_PATH="$root/deploy/install.sh"
+  export INSTALLER_TEST_COMMAND='source "$INSTALLER_TEST_PATH"; exec 3<>/dev/tty;
+    printf "\nUSERNAME=[%s]\n" "$(ask_admin_name)";
+    printf "\nCURRENCY=[%s]\n" "$(ask_currency)";
+    printf "\nUSERNAME=[%s]\n" "$(ask_admin_name)";
+    printf "\nCURRENCY=[%s]\n" "$(ask_currency)";
+    printf "\nMODE=[%s]\n" "$(choose_platform_mode 0)"'
+  prompt_output=$(printf '!\nAdmin.test\ninvalid\nusd\n\n\nunknown\nregistrar\n' | timeout 10 script -qec 'bash -euc "$INSTALLER_TEST_COMMAND"' /dev/null)
+  check grep -Fq 'Username must contain 3-64 safe ASCII characters. Please try again.' <<< "$prompt_output"
+  check grep -Fq 'Currency must be a three-letter code. Please try again.' <<< "$prompt_output"
+  check grep -Fq 'USERNAME=[Admin.test]' <<< "$prompt_output"
+  check grep -Fq 'CURRENCY=[USD]' <<< "$prompt_output"
+  check grep -Fq 'USERNAME=[administrator]' <<< "$prompt_output"
+  check grep -Fq 'CURRENCY=[EUR]' <<< "$prompt_output"
+  check grep -Fq 'MODE=[registrar]' <<< "$prompt_output"
+  unset INSTALLER_TEST_PATH INSTALLER_TEST_COMMAND
+else
+  echo 'SKIP: interactive prompt checks (script and timeout required)'
+fi
 check test "$(bash "$root/deploy/install.sh" --help | head -n 1)" = 'Usage: sudo bash deploy/install.sh [local] [--dev] [--registrar]'
 check bash -n "$root/deploy/install.sh"
 check grep -Fxq 'INVOICING_ENABLED=0' "$work/app.env"

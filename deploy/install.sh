@@ -10,6 +10,46 @@ CADDY_LOCAL_CA=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
+section() {
+  printf '\n==================================================\n %s\n==================================================\n\n' "$*" >&3
+}
+
+log() {
+  if [[ -t 1 ]]; then
+    printf '\n\033[1;32m[%s]\033[0m %s\n' "$(date +%H:%M:%S)" "$*"
+  else
+    printf '\n[%s] %s\n' "$(date +%H:%M:%S)" "$*"
+  fi
+}
+
+ask_admin_name() {
+  local value
+  while true; do
+    printf 'Enter administrator username [administrator]: ' >&3
+    IFS= read -r value <&3 || fail 'Could not read administrator username.'
+    value=${value:-administrator}
+    if [[ $value =~ ^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$ ]]; then
+      printf '%s' "$value"
+      return
+    fi
+    printf 'Username must contain 3-64 safe ASCII characters. Please try again.\n' >&3
+  done
+}
+
+ask_currency() {
+  local value
+  while true; do
+    printf 'Enter wallet currency [EUR]: ' >&3
+    IFS= read -r value <&3 || fail 'Could not read currency.'
+    value=${value:-EUR}; value=${value^^}
+    if [[ $value =~ ^[A-Z]{3}$ ]]; then
+      printf '%s' "$value"
+      return
+    fi
+    printf 'Currency must be a three-letter code. Please try again.\n' >&3
+  done
+}
+
 os_codename() {
   case "$1:$2" in
     ubuntu:26.04) echo resolute ;;
@@ -121,6 +161,8 @@ CADDY
 confirm_license() {
   local license_answer
   exec 3<>/dev/tty || fail 'An interactive terminal is required for license acceptance.'
+  printf '\n==== Namingo Reseller / Namingo One ====\n\n' >&3
+  printf 'This tool will guide you through installing Namingo with its integrated panel and API.\n' >&3
   printf '\nNamingo Reseller is licensed under PolyForm Noncommercial 1.0.0.\n' >&3
   printf 'Read the license at:\n  https://polyformproject.org/licenses/noncommercial/1.0.0\n\n' >&3
   printf 'Commercial use requires separate written permission from Terbora Ltd.\n' >&3
@@ -137,8 +179,10 @@ choose_platform_mode() {
     printf '%s\n' registrar
     return
   fi
+  printf '\nPlease choose the platform mode you plan to use:\n\n' >&3
+  printf '  reseller  - domain reseller panel and API\n  registrar - Namingo One registrar panel and API\n\n' >&3
   while true; do
-    printf 'Platform mode (reseller or registrar) [reseller]: ' >&3
+    printf 'Enter your choice [reseller/registrar] (default: reseller): ' >&3
     IFS= read -r platform_mode <&3 || fail 'Could not read platform mode.'
     platform_mode=${platform_mode:-reseller}
     case $platform_mode in
@@ -182,25 +226,31 @@ main() {
   fi
   local panel_host api_host admin_name currency platform_mode answer
   platform_mode=$(choose_platform_mode "$registrar_only")
-  panel_host=$(ask_hostname 'Panel hostname' '' "$dev")
+  section 'Namingo Domains'
+  if [[ $dev == 1 ]]; then
+    printf 'Before continuing, point both hostnames to this server using private DNS or a hosts file.\n\n' >&3
+  else
+    printf 'Before continuing, make sure the required domains already point to this server:\n\n' >&3
+  fi
+  printf '1. Your panel domain, for example: example.com or cp.example.com\n2. API service domain, for example: api.example.com\n\n' >&3
+  panel_host=$(ask_hostname 'Enter the domain where the system will be installed (e.g., example.com or cp.example.com)' '' "$dev")
   while true; do
-    api_host=$(ask_hostname 'API hostname' "api.${panel_host#panel.}" "$dev")
+    api_host=$(ask_hostname 'Enter the API service domain' "api.${panel_host#panel.}" "$dev")
     [[ $api_host != "$panel_host" ]] && break
     printf 'Use different API and panel hostnames.\n' >&3
   done
-  printf 'Administrator username [administrator]: ' >&3
-  IFS= read -r admin_name <&3; admin_name=${admin_name:-administrator}
-  [[ $admin_name =~ ^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$ ]] || fail 'Username must contain 3-64 safe ASCII characters.'
-  printf 'Wallet currency [EUR]: ' >&3
-  IFS= read -r currency <&3; currency=${currency:-EUR}; currency=${currency^^}
-  [[ $currency =~ ^[A-Z]{3}$ ]] || fail 'Currency must be a three-letter code.'
+  section "Namingo ${platform_mode^} Admin Account"
+  admin_name=$(ask_admin_name)
+  currency=$(ask_currency)
+  printf '\nYou will set and confirm the shared API/panel administrator password during installation.\n' >&3
   local tls_summary
   if [[ $dev == 1 ]]; then
     tls_summary='Private lab mode: Caddy will issue certificates with its internal CA. Point both names at this server using private DNS or a hosts file.'
   else
     tls_summary='Both DNS A/AAAA records must point here, and inbound TCP 80/443 must be reachable. Caddy will obtain public HTTPS certificates.'
   fi
-  printf '\nInstall on %s %s:\n  Panel: https://%s\n  API:   https://%s\n  Platform mode: %s\n  Code:  %s\n  Database: namingo_api (local MariaDB)\n  Administrator: %s (%s)\n\n%s\nExisting Caddy sites are preserved.\nProceed with these hostnames and install packages/services? [y/N]: ' \
+  section 'Installation Summary'
+  printf 'Install on %s %s:\n  Panel: https://%s\n  API:   https://%s\n  Platform mode: %s\n  Code:  %s\n  Database: namingo_api (local MariaDB)\n  Administrator: %s (%s)\n\n%s\nExisting Caddy sites are preserved.\nProceed with the installation? [y/N]: ' \
     "$ID" "$VERSION_ID" "$panel_host" "$api_host" "$platform_mode" "$APP_DIR" "$admin_name" "$currency" "$tls_summary" >&3
   IFS= read -r answer <&3
   [[ $answer == [yY] || $answer == [yY][eE][sS] ]] || fail 'Installation cancelled; no changes made.'
@@ -213,6 +263,7 @@ main() {
   trap "$(printf 'rm -rf -- %q' "$work")" EXIT
   trap 'printf "Installation failed near line %s. Review the error above; existing secrets were not replaced.\\n" "$LINENO" >&2' ERR
   export DEBIAN_FRONTEND=noninteractive
+  log 'Installing system packages and configuring package repositories'
   apt-get update
   apt-get install -y ca-certificates curl gnupg unzip git rsync acl openssl debian-keyring debian-archive-keyring apt-transport-https
   curl -fsSL --retry 3 https://packages.sury.org/debsuryorg-archive-keyring.deb -o "$work/sury-keyring.deb"
@@ -234,6 +285,7 @@ main() {
   [[ $(db_root --batch --skip-column-names -e "SELECT COUNT(*) FROM mysql.user WHERE User='namingo_api'") == 0 ]] \
     || fail 'Database user namingo_api already exists; refusing to change its password.'
 
+  log 'Installing Namingo and PHP dependencies'
   id namingo-api &>/dev/null || useradd --system --user-group --home-dir /var/lib/namingo-api --create-home --shell /usr/sbin/nologin namingo-api
   id namingo-panel &>/dev/null || useradd --system --no-create-home --home-dir /var/lib/namingo-api --gid namingo-api --shell /usr/sbin/nologin namingo-panel
   install -d -o root -g namingo-api -m 0750 "$APP_DIR"
@@ -244,6 +296,7 @@ main() {
     cd "$APP_DIR"
     COMPOSER_ALLOW_SUPERUSER=1 php8.5 /usr/bin/composer install --no-dev --classmap-authoritative --no-interaction
   )
+  log 'Configuring the database and application'
   local master_key db_password admin_uuid
   master_key=$(php8.5 "$APP_DIR/bin/manage.php" key:generate)
   db_password=$(openssl rand -hex 32)
@@ -279,10 +332,13 @@ SQL
 REVOKE CREATE, ALTER, INDEX, REFERENCES, CREATE VIEW ON namingo_api.* FROM 'namingo_api'@'127.0.0.1';
 REVOKE CREATE, DROP ON namingo_api.one_registration_feed FROM 'namingo_api'@'127.0.0.1';
 SQL
-  printf '\nSet the first administrator password (shared API/panel login):\n' >&3
-  admin_uuid=$(manage user:create "$admin_name" "$currency" <&3)
+  section "Namingo ${platform_mode^} Admin Password"
+  printf 'Set the administrator password (shared API/panel login).\n\n' >&3
+  # The installer opts into retrying invalid interactive passwords; other CLI calls are unchanged.
+  admin_uuid=$(manage user:create "$admin_name" "$currency" --installer <&3)
   manage user:role "$admin_uuid" 0
 
+  log 'Configuring PHP-FPM, Caddy and Namingo services'
   # Caddy can traverse to and read only public files, never .env or application code.
   setfacl -m u:caddy:--x "$APP_DIR" "$APP_DIR/panel"
   setfacl -R -m u:caddy:rX "$APP_DIR/panel/public"
@@ -318,7 +374,7 @@ SQL
     [[ -s $CADDY_LOCAL_CA ]] || fail "Caddy's lab CA certificate is missing at $CADDY_LOCAL_CA. Check journalctl -u caddy."
     ca_args=(--cacert "$CADDY_LOCAL_CA")
   fi
-  printf '\nWaiting for Caddy HTTPS certificates and checking both hostnames...\n'
+  log 'Waiting for Caddy HTTPS certificates and checking both hostnames...'
   curl -fsS --retry 30 --retry-delay 2 --retry-all-errors --max-time 10 \
     "${ca_args[@]}" --noproxy "$api_host" --resolve "$api_host:443:127.0.0.1" "https://$api_host/readyz" -o "$work/api.json" \
     || fail 'API HTTPS is not ready. Check DNS/firewalls and journalctl -u caddy; services and credentials were retained.'
@@ -326,8 +382,11 @@ SQL
   curl -fsS --retry 30 --retry-delay 2 --retry-all-errors --max-time 10 \
     "${ca_args[@]}" --noproxy "$panel_host" --resolve "$panel_host:443:127.0.0.1" "https://$panel_host/login" -o /dev/null \
     || fail 'Panel HTTPS is not ready. Check journalctl -u caddy -u php8.5-fpm; services and credentials were retained.'
-  printf '\nNamingo is running in %s mode.\n  Panel: https://%s/login\n  API: https://%s\n  Administrator: %s\n  Administrator UUID: %s\n\nBack up %s/.env and MariaDB separately.\nAdd registry credentials, TLD permissions and prices in the panel before provisioning.\nConfigure issuer/SMTP and company VAT profiles, then enable monthly invoicing in .env.\n' \
-    "$platform_mode" "$panel_host" "$api_host" "$admin_name" "$admin_uuid" "$APP_DIR"
+  printf '\n==================================================\n Namingo %s installation complete\n==================================================\n\n' "${platform_mode^}"
+  printf 'Panel:              https://%s/login\nAPI:                https://%s\nAdmin user:         %s\nAdministrator UUID: %s\nDatabase:           namingo_api (local MariaDB)\nDB settings:        %s/.env\nPlatform mode:      %s\n' \
+    "$panel_host" "$api_host" "$admin_name" "$admin_uuid" "$APP_DIR" "$platform_mode"
+  printf '\nNext steps:\n\n1. Log in to the panel at https://%s/login.\n2. Back up %s/.env and MariaDB separately.\n3. Add registry credentials, TLD permissions and prices before provisioning.\n4. Configure issuer/SMTP and company VAT profiles, then enable monthly invoicing in .env.\n' \
+    "$panel_host" "$APP_DIR"
   if [[ $dev == 1 ]]; then
     printf '\nPrivate lab HTTPS: trust this public CA certificate on each lab client:\n  %s\n' "$CADDY_LOCAL_CA"
   fi
