@@ -291,8 +291,8 @@ try {
             $registry = $uuid($arg(2, 'REGISTRY_UUID'), 'REGISTRY_UUID');
             $tld = Access::tld($arg(3, 'TLD'));
             $state = $arg(4, 'enabled|disabled');
-            if (Config::get('PLATFORM_MODE') !== 'registrar' || !in_array($state, ['enabled', 'disabled'], true)) {
-                throw new RuntimeException('Contact verification requires registrar mode and an enabled or disabled state.');
+            if (!Config::registrantServicesEnabled() || !in_array($state, ['enabled', 'disabled'], true)) {
+                throw new RuntimeException('Contact verification requires registrant services and an enabled or disabled state.');
             }
             $stmt = $pdo->prepare('SELECT 1 FROM registry_tlds WHERE registry_id = ? AND tld = ?');
             $stmt->execute([$registry, $tld]);

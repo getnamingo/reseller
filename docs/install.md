@@ -525,9 +525,42 @@ php bin/manage.php domain:registrant REGISTRY_UUID direct.com RESELLER_UUID acco
 ```
 
 The account option follows subsequent account edits. The feed supplies gTLD renewal
-reminders in both modes and also supports validation and the contact relay in
-registrar mode. Sync the registrations and check
-the private export against the verified customer records before resuming deposits.
+reminders in both modes. Sync the registrations and check the private export
+against the verified customer records before resuming deposits.
+
+## Registrant services in reseller mode
+
+For a separate Reseller VPS, keep `PLATFORM_MODE=reseller`. Set
+`RESELLER_REGISTRANT_SERVICES=true` in Reseller's `.env` and restart the API
+and panel workers. This enables the [contact relay](panel.md#public-registrant-contact-relay)
+and validation bridge. The default is off. Registrar mode keeps both services.
+For the contact form, configure panel SMTP and set Registrar's
+`rdds.reseller.contact_url` to `https://panel.example.com/contact`.
+
+For validation and annual registration data reminders (RDRP, formerly WDRP),
+run the existing [Registrar ONE jobs](https://github.com/getnamingo/registrar/blob/main/docs/configuration.md#contact-validation-for-one)
+on the Reseller VPS. Leave the main Registrar's billing backend and jobs unchanged.
+
+1. Place a matching Namingo Registrar checkout in `/opt/registrar-reseller`.
+   Install its `automation` Composer dependencies and configure a private
+   `automation/config.php` with `escrow.backend` set to `ONE`, the local
+   Reseller database, registrar identity and SMTP. Give the job account the
+   documented ONE database grants and write access to `/var/log/namingo`.
+2. Configure `one.manage_path` for Reseller's local `bin/manage.php`,
+   `one.validation_url` for the panel's HTTPS `/validation` endpoint and
+   `one.validation_secret` with a dedicated key from `php bin/manage.php key:generate`.
+   Review `one.validation_rollout_at` before enabling enforcement. Keep the EPP worker and hourly feed sync running.
+3. For `wdrp.php`, set the registrar identity and abuse contacts in the local
+   `rdap/config.php`. Set `registration_data_update_url` and
+   `registration_agreement_url` in `automation/config.php` to pages the
+   registrant can access. The job uses the feed's registrant email and records
+   annual delivery in `one_registrar_notifications`.
+4. Test delivery and confirmation on staging, then install
+   `deploy/namingo-reseller-registrant.cron` as
+   `/etc/cron.d/namingo-reseller-registrant`. It runs validation every 15 minutes
+   and annual reminders daily. Schedule each job once per database. Leave
+   Registrar's full scheduler off on this host. Remove this cron file before
+   disabling the bridge and reconcile any outstanding validation holds.
 
 ## Registrar validation EPP bridge
 
@@ -561,7 +594,7 @@ own encrypted settings, registry lock and reservation; no registry
 credentials or application key need to be copied into Registrar for this
 bridge.
 
-Only current in-scope gTLD registrations in registrar mode are accepted.
+Only current in-scope gTLD registrations are accepted for validation EPP jobs.
 Suspension requires the current overdue challenge and matching registrant
 hash. Restoration removes only statuses actually added by validation;
 a pre-existing status is never claimed. Successful status changes update
@@ -583,7 +616,7 @@ ONE driver (Registrar PR #69) uses these operations and waits for confirmed
 EPP completion instead of opening its own registry connection.
 
 The customer-facing confirmation page is available at `/validation` on
-ONE's existing HTTPS panel in registrar mode. Set Registrar's
+the panel when registrant services are enabled. Set Registrar's
 `ONE_VALIDATION_URL` to the full panel URL (for example,
 `https://registrar.example.com/validation`). The email challenge is issued
 by Registrar, which stores its token hash in `domain_validation`; no signing
