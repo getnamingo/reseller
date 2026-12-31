@@ -358,6 +358,54 @@ try {
     $pdo->exec($schema);
     check(value("SELECT COUNT(*) FROM schema_migrations WHERE version='006_contacts'") === '1', 'Contact table setup is idempotent');
     check(str_contains(html('/contacts'), 'lt-generated'), 'Existing contacts remain discoverable after migration with canonical ownership IDs');
+    // PT customers can submit a draft, but cannot create their own full-verification declaration.
+    $pt = Util::uuid();
+    [$nonce, $cipher] = Crypto::encrypt('{}', 'registry-config:' . $pt);
+    $pdo->prepare("INSERT INTO registries (id,name,profile,config_nonce,config_cipher) VALUES (?,'Portugal','PT',?,?)")->execute([$pt,$nonce,$cipher]);
+    $pdo->prepare('INSERT INTO reseller_registries (reseller_id,registry_id) VALUES (?,?)')->execute([$a,$pt]);
+    $_ENV['PLATFORM_MODE'] = 'registrar';
+    $draft = input([$pt]);
+    $draft['fields']['vat_number'] = 'PT123456789';
+    $draft['fields']['validated'] = 'true';
+    $draft['fields']['validatedDate'] = gmdate('Y-m-d\T00:00:00\Z');
+    $draft['pt_verified_on'] = gmdate('Y-m-d');
+    $draft['pt_evidence_reference'] = 'customer-forged-reference';
+    Contacts::submit($pdo, $actor, $draft['contact_id'], $draft, '127.0.0.1');
+    $ptRow = Contacts::get($pdo, $draft['contact_id'], $actor);
+    check($ptRow['registries'][$pt]['status'] === 'rejected' && $ptRow['registries'][$pt]['job_uuid'] === null
+        && str_contains($ptRow['registries'][$pt]['message'], 'pt_verification_required'), 'Customer PT self-attestation cannot queue an EPP command');
+    $approval = $draft;
+    $approval['key'] = Util::uuid();
+    $approval['version'] = $ptRow['version'];
+    $approval['pt_evidence_reference'] = 'verified-external-case';
+    Contacts::submit($pdo, $admin, $draft['contact_id'], $approval, '127.0.0.1');
+    $ptRow = Contacts::get($pdo, $draft['contact_id'], $actor);
+    $statement = $pdo->prepare('SELECT * FROM epp_jobs WHERE id = ?');
+    $statement->execute([$ptRow['registries'][$pt]['job_uuid']]);
+    $ptJob = $statement->fetch();
+    $ptRequest = json_decode(Crypto::decrypt($ptJob['request_nonce'], $ptJob['request_cipher'], 'job-request:' . $ptJob['id']), true, 32, JSON_THROW_ON_ERROR);
+    check($ptRequest['pt_approval']['by'] === $root && $ptRequest['pt_approval']['reference'] === 'verified-external-case'
+        && $ptRequest['params']['validated'] === 'true' && $ptRequest['params']['validatedDate'] === $draft['fields']['validatedDate']
+        && $ptRequest['params']['vat'] === 'PT123456789', 'Admin approval is encrypted with the exact native PT request and actual VAT');
+    try {
+        $forged = $ptRequest['params'];
+        $forged['id'] = 'PT' . bin2hex(random_bytes(6));
+        $forged['pt_approval'] = $root;
+        Ledger::createJob($pdo, $a, $pt, 'contact.create', Util::uuid(), $forged);
+        throw new RuntimeException('Direct API self-attestation accepted');
+    } catch (Namingo\ResellerApi\ApiException $error) {
+        check($error->errorCode === 'pt_verification_required', 'API params cannot impersonate server approval');
+    }
+    finish($ptJob['id'], ['id' => $draft['fields']['id']]);
+    $ptRow = Contacts::get($pdo, $draft['contact_id'], $actor);
+    $edit = $draft;
+    $edit['key'] = Util::uuid();
+    $edit['version'] = $ptRow['version'];
+    $edit['fields']['fullphonenumber'] = '+359.999999999';
+    Contacts::submit($pdo, $actor, $draft['contact_id'], $edit, '127.0.0.1');
+    $ptRow = Contacts::get($pdo, $draft['contact_id'], $actor);
+    check($ptRow['registries'][$pt]['status'] === 'rejected' && $ptRow['registries'][$pt]['job_uuid'] === null,
+        'Customer contact changes cannot reuse a prior admin approval');
     echo "PASS: {$checks} contact-management assertions\n";
 } finally {
     $pdo = null; $dbAdmin->exec("DROP DATABASE `$db`"); session_destroy();
