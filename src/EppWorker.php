@@ -121,6 +121,7 @@ final class EppWorker
                 $parentRow = $parent->fetch();
                 if ($parentRow !== false) { $request['params'] = array_replace(Ownership::params($parentRow), $request['params']); }
             }
+            ProfileParams::requirePtApproval($profile, $job['command'], $request['pt_approval'] ?? null);
             CommandCatalog::validateParams($job['command'], $request['params'], $profile);
             $fees = [];
             $tmch = $validationId === null && $errpDns === null
@@ -144,7 +145,7 @@ final class EppWorker
                 return ['ok' => true, 'status' => 'unchanged', 'job_uuid' => $jobId];
             }
             $connectionStarted = true;
-            $raw = self::withConnection($profile, $config, static function ($epp) use ($pdo, $job, $request, $config, $tmch, $fees, &$commandAttempted) {
+            $raw = self::withConnection($profile, $config, static function ($epp) use ($pdo, $job, $request, $config, $profile, $tmch, $fees, &$commandAttempted) {
                 if (isset($request['errp_dns'])) {
                     return ErrpDnsEpp::execute($pdo, $epp, $config['login']['clID'], $job, $request, $commandAttempted);
                 }
@@ -157,6 +158,15 @@ final class EppWorker
                 }
                 $method = CommandCatalog::method($job['command']);
                 $params = $request['params'];
+                if ($profile === 'PT' && $job['command'] === 'contact.update') {
+                    // PT contact:update cannot change VAT. Check the existing value before attesting.
+                    $current = $epp->contactInfo(['contact' => $params['id']]);
+                    if (!empty($current['error']) || !isset($current['vat'], $current['id'])
+                        || Ownership::name($current['id'], 'contact') !== Ownership::name($params['id'], 'contact')
+                        || (string) $current['vat'] !== (string) ($params['vat'] ?? '')) {
+                        throw new ApiException(422, 'pt_vat_mismatch', 'Cannot confirm the existing DNS.PT contact VAT; sync the contact and verify it before retrying.');
+                    }
+                }
                 if ($fees && $job['command'] === 'domain.check') {
                     $result = Premium::check($pdo, $epp, $fees, $job['registry_id'], $job['reseller_id'], $job['currency'], $params);
                     return ($params['fee_operation'] ?? 'create') === 'create' && in_array(true, $tmch, true)
