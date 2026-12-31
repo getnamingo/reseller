@@ -931,6 +931,7 @@ final class Ledger
         ?int $validationId = null,
         mixed $thinRegistrant = null,
         ?array $errpDns = null,
+        ?array $ptApproval = null,
     ): array {
         if (preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/D', $idempotencyKey) !== 1) {
             throw new ApiException(422, 'invalid_idempotency_key', 'Idempotency-Key must contain 8-128 safe ASCII characters.');
@@ -942,6 +943,10 @@ final class Ledger
         }
         if ($errpDns !== null) {
             $request['errp_dns'] = $errpDns;
+        }
+        if ($ptApproval !== null) {
+            // Internal only: never derived from customer-supplied EPP params.
+            $request['pt_approval'] = $ptApproval;
         }
         if (isset($quote['renewal_expiry'])) {
             $request['renewal_expiry'] = $quote['renewal_expiry'];
@@ -1005,7 +1010,13 @@ final class Ledger
                 $parent->execute([$parentJob, $resellerId, $registryId]);
                 $effective = array_replace(Ownership::params($parent->fetch()), $params);
             }
+            ProfileParams::requirePtApproval($profile, $command, $ptApproval);
             CommandCatalog::validateParams($command, $effective, $profile);
+            if ($ptApproval !== null && ProfileParams::isPtContact($profile, $command)) {
+                $approver = $pdo->prepare("SELECT 1 FROM resellers WHERE id = ? AND role = 0 AND status = 'active'");
+                $approver->execute([$ptApproval['by'] ?? '']);
+                if (!$approver->fetchColumn()) { throw new ApiException(403, 'pt_verification_required', 'PT approval requires an active administrator.'); }
+            }
 
             $walletStmt = $pdo->prepare('SELECT * FROM wallets WHERE reseller_id = ? FOR UPDATE');
             $walletStmt->execute([$resellerId]);
