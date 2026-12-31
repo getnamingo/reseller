@@ -157,6 +157,7 @@ final class Contacts
                         }
                     }
                     if (is_string($result['id'] ?? null) && $result['id'] !== '') { $link['contact_id'] = $result['id']; }
+                    if ($job['profile'] === 'PT' && isset($result['vat'])) { $result['vatno'] = $result['vat']; }
                     self::fromInfo($row['data'], $result);
                 } elseif ($link['command'] === 'contact.update_authinfo') {
                     $row['data']['fields']['authInfoPw'] = $request['authInfo'];
@@ -165,7 +166,7 @@ final class Contacts
             }
             unset($link);
             foreach ($row['registries'] as $registry => $link) {
-                if (!empty($link['removed'])) { unset($row['registries'][$registry], $row['data']['requests'][$registry], $row['data']['messages'][$registry]); }
+                if (!empty($link['removed'])) { unset($row['registries'][$registry], $row['data']['requests'][$registry], $row['data']['messages'][$registry], $row['data']['pt_approvals'][$registry]); }
             }
             if ($row['registries'] === []) {
                 $pdo->prepare('DELETE FROM panel_contacts WHERE id = ?')->execute([$id]);
@@ -257,7 +258,16 @@ SQL;
     public static function submit(PDO $pdo, array $actor, string $id, array $input, string $ip): void
     {
         if (!Util::isUuid($id) || !is_string($input['key'] ?? null) || !Util::isUuid($input['key'])) { throw new ApiException(422, 'invalid_contact', 'Reload the contact form and retry.'); }
-        self::lock($pdo, $id, function () use ($pdo, $actor, $id, $input, $ip) {
+        $ptApproval = null;
+        if ((int) $actor['role'] === 0 && ($input['action'] ?? 'save') === 'save' && ($input['pt_verified_on'] ?? '') !== '') {
+            $date = $input['pt_verified_on']; $reference = $input['pt_evidence_reference'] ?? '';
+            if (!is_string($date) || !preg_match('/\A\d{4}-\d{2}-\d{2}\z/', $date)
+                || !is_string($reference) || trim($reference) === '' || strlen($reference) > 255) {
+                throw new ApiException(422, 'invalid_pt_approval', 'Enter the actual UTC verification date and an evidence reference (up to 255 bytes).');
+            }
+            $ptApproval = ['by' => $actor['id'], 'date' => $date, 'reference' => trim($reference)];
+        }
+        self::lock($pdo, $id, function () use ($pdo, $actor, $id, $input, $ip, $ptApproval) {
             $exists = PanelData::rows($pdo, 'SELECT id FROM panel_contacts WHERE id = ?', [$id]);
             $action = $input['action'] ?? 'save';
             if (!in_array($action, ['save', 'delete', 'sync', 'resume', 'authinfo'], true)) { throw new ApiException(422, 'invalid_contact_action', 'Invalid contact action.'); }
@@ -318,6 +328,18 @@ SQL;
                 elseif (in_array($command, ['contact.create', 'contact.update'], true)) { $params['id'] = $link['contact_id'] ?? ($row['data']['fields']['id'] ?? ''); }
                 if (in_array($command, ['contact.info', 'contact.delete'], true)) { $params['contact'] = $link['contact_id']; }
                 if ($command === 'contact.update_authinfo') { $params['contactid'] = $link['contact_id']; $params['authInfo'] = (string) ($input['authInfo'] ?? ''); }
+                unset($row['data']['pt_approvals'][$registry]);
+                if (ProfileParams::isPtContact($reg['profile'], $command)) {
+                    // The shared VAT field maps to the native PT parameter only for this profile.
+                    if (array_key_exists('vat_number', $input['fields'] ?? [])) {
+                        $params['vat'] = $row['data']['fields']['vatno'] ?? '';
+                    } else { $params['vat'] ??= $params['vatno'] ?? $params['vatNr'] ?? ''; }
+                    if ($ptApproval !== null) {
+                        $params['validated'] = 'true';
+                        $params['validatedDate'] = $ptApproval['date'] . 'T00:00:00Z';
+                        $row['data']['pt_approvals'][$registry] = $ptApproval;
+                    }
+                }
                 $row['data']['requests'][$registry] = $params;
                 $row['registries'][$registry] = array_replace($link, ['registry_name' => $reg['name'], 'command' => $command,
                     'key' => 'contact-' . hash('sha256', $id . $input['key'] . $registry), 'job_uuid' => null, 'status' => 'prepared', 'applied' => false, 'message' => '', 'epp_code' => null]);
@@ -341,7 +363,8 @@ SQL;
                     window_started = IF(window_started < UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE, UTC_TIMESTAMP(6), window_started)')->execute([$bucket]);
                 $attempts = $pdo->prepare('SELECT attempts FROM auth_login_limits WHERE ip_hash = ?'); $attempts->execute([$bucket]);
                 if ((int) $attempts->fetchColumn() > Config::int('API_RATE_LIMIT_PER_MINUTE', 120)) { throw new ApiException(429, 'rate_limited', 'Contact submission limit reached. Wait a minute and resume this submission.'); }
-                $job = Ledger::createJob($pdo, $row['reseller_id'], $registry, $link['command'], $link['key'], $row['data']['requests'][$registry]);
+                $job = Ledger::createJob($pdo, $row['reseller_id'], $registry, $link['command'], $link['key'], $row['data']['requests'][$registry],
+                    ptApproval: $row['data']['pt_approvals'][$registry] ?? null);
                 $link['job_uuid'] = $job['job_id']; $link['status'] = $job['status'];
             } catch (ApiException $error) {
                 // Validation/access errors are displayed per registry; transient failures retain their intent.
