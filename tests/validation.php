@@ -43,6 +43,16 @@ CommandCatalog::validateParams('contact.create',$contact,'generic'); ++$checks;
 foreach (['EE'=>'ident_type','GE'=>'nin','HR'=>'nin_type','IS'=>'isType','LV'=>'vatNr','PT'=>'validated'] as $profile=>$field) {
     invalid('contact.create',$contact,$profile,'missing_parameter',$field);
 }
+$ptDate = new DateTimeImmutable('today', new DateTimeZone('UTC'));
+$ptContact = $contact + ['validated'=>'true','validatedDate'=>$ptDate->format('Y-m-d\TH:i:s\Z'),'vat'=>'PT123456789'];
+CommandCatalog::validateParams('contact.create', $ptContact, 'PT'); ++$checks;
+foreach (['false', '0', ''] as $value) {
+    invalid('contact.create', array_replace($ptContact, ['validated'=>$value]), 'PT', 'invalid_parameter', 'validated');
+}
+foreach (['2025-02-30T00:00:00Z', '', $ptDate->modify('+1 day')->format('Y-m-d\TH:i:s\Z'),
+    $ptDate->modify('-4 years')->format('Y-m-d\TH:i:s\Z')] as $value) {
+    invalid('contact.update', array_replace($ptContact, ['validatedDate'=>$value]), 'PT', 'invalid_parameter', 'validatedDate');
+}
 invalid('contact.create',array_diff_key($contact,['email'=>true]),'generic','missing_parameter','email');
 invalid('contact.update',['id'=>'contact1'],'generic','missing_parameter','type');
 invalid('contact.create',$contact,'VRSN','unsupported_profile_command');
@@ -112,6 +122,17 @@ try {
     check($processed['status']==='rejected' && $finished['result']['error']==='missing_parameter','Worker rejects legacy missing fields before any connection');
     check((int)$pdo->query('SELECT COUNT(*) FROM object_ownership')->fetchColumn()===0,'Legacy invalid job releases ownership reservation');
     check($pdo->query('SELECT available_balance,held_balance FROM wallets')->fetch()===['available_balance'=>'100.0000','held_balance'=>'0.0000'],'Legacy invalid job releases wallet hold');
+    // A customer-controlled PT declaration must not become an admin approval after queueing.
+    $oldMode = $_ENV['PLATFORM_MODE'] ?? null;
+    $_ENV['PLATFORM_MODE'] = 'reseller';
+    $pdo->prepare("UPDATE registries SET profile='PT' WHERE id=?")->execute([$registry]);
+    $ptJob = Ledger::createJob($pdo,$reseller,$registry,'contact.create',Util::uuid(),$ptContact);
+    $_ENV['PLATFORM_MODE'] = 'registrar';
+    $processed = EppWorker::process($ptJob['job_id']);
+    $finished = Ledger::fetchJob($pdo,$ptJob['job_id']);
+    check($processed['status']==='rejected' && $finished['result']['error']==='pt_verification_required',
+        'Registrar worker rejects a legacy PT job without server approval before any connection');
+    if ($oldMode === null) { unset($_ENV['PLATFORM_MODE']); } else { $_ENV['PLATFORM_MODE'] = $oldMode; }
     // Italian follow-ups require authInfoPw, supplied by the server-linked request.
     $pdo->prepare("UPDATE registries SET profile='IT' WHERE id=?")->execute([$registry]);
     $pdo->prepare("INSERT INTO registry_prices(registry_id,command,tld,period,amount,currency) VALUES(?,'domain.transfer','com',1,12,'EUR'),(?,'domain.transfer','',0,0,'EUR')")->execute([$registry,$registry]);

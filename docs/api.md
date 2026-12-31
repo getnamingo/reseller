@@ -77,6 +77,16 @@ The API exposes these commands:
 | `host.info` | `hostInfo` |
 | `host.update` | `hostUpdate` |
 
+**PT profile:** Contact create/update accepts a truthful full DNS.PT declaration
+(`validated: "true"`, `validatedDate` as a current UTC ISO 8601 timestamp such as
+`2026-01-15T00:00:00Z`). The approval must be less than three years old; an email
+confirmation alone is not sufficient. For an update include the existing registry
+`vat` value, which is checked before sending the command. In reseller mode the
+reseller is responsible for completing and recording all required checks. In registrar
+mode customer API requests cannot self-attest: an administrator must approve and
+submit the exact contact operation in the admin contact panel. Use the resulting
+owned contact handle for domain operations.
+
 Reseller tokens can use `domain.update_status` on their own domains with `status: "clientTransferProhibited"`. Set `command` to `"add"` to turn the transfer lock on or `"rem"` to turn it off. Other status changes return HTTP 403 for resellers. Administrator tokens retain the existing status editor permissions, subject to registry rules and account ownership. Domain info continues to return registry statuses.
 
 An exposed command can still be unsupported by a particular registry protocol—for example, EURid does not support host objects. That registry rejection is returned as a rejected job.

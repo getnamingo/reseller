@@ -638,6 +638,30 @@ Contact create/edit forms in both workspaces, Manage reseller and billing-profil
 
 The local contact stores registry names and their actual contact IDs in a JSON mapping. Registry-generated IDs, including LT handles, are recorded from confirmed create responses. Contact details, additional values, authorization codes, registry error text and frozen requests are encrypted with the application master key. Existing API/CLI-owned contacts are discovered from verified ownership records when the list is opened; use **Sync** to populate their details. Contacts are not guessed to be the same person merely because handles or names match across registries.
 
+**DNS.PT manual contact verification**
+
+In registrar mode, customers may submit a PT contact draft, but cannot declare
+their own contact data verified. An administrator opens that draft under
+**Administration → Contacts**, checks the exact identity, contact data, email
+and telephone using a DNS.PT-accepted procedure, and enters the actual UTC date
+and an external evidence reference in **DNS.PT manual verification**. Saving
+queues the existing PT EPP contact create/update with `validated=true` and the
+verification timestamp. The approver and evidence reference are retained with
+the encrypted, immutable job; no documents should be pasted into the form.
+
+A new contact operation needs a new explicit approval in registrar mode; ordinary
+email verification is not sufficient. Approval is valid for at most three years
+and the worker checks the date again before dispatch. Existing registered
+contacts can be reused for domain registration subject to DNS.PT's registry-side
+checks. For contact updates, the current registry VAT must match the submitted
+VAT because the PT EPP update cannot change that value. Sync if necessary.
+Ordinary registrar transfers remain unchanged; automated SMS and ownership
+transfer tooling are not included. Test the procedure in DNS.PT OT&E.
+
+In reseller mode, resellers remain responsible for their own full verification
+and can supply `validated=true` and a current UTC `validatedDate` themselves.
+No new migration or configuration is needed.
+
 **Update** opens the same form prefilled. Saving submits native contact updates to selected existing links and creates the contact at selected new registries. Unselected links remain unchanged. Known registry IDs are taken from the stored mapping and cannot be retargeted by additional parameters. A stale form must be reloaded before saving over newer data.
 
 The **Sync contact** card at the bottom lists every linked registry, its contact ID and the latest result/EPP code. **Sync from registry** submits `contact.info` and refreshes the editable local fields from that response; other registries change only when you subsequently save. Each row also offers the API's dedicated authorization-code update rather than pretending a normal contact update changes the auth code.
