@@ -18,3 +18,13 @@
 {% set registry_labels = {'vat_number':'VAT Number', 'nin':'National Identification Number'} %}
 {% for field in contact_fields %}{% if field_labels[field] is not defined %}<div class="col-md-6"><label class="form-label" for="contact-{{ field }}">{{ registry_labels[field]|default(field) }}</label><input id="contact-{{ field }}" class="form-control" type="{{ field == 'old_pw' ? 'password' : 'text' }}" name="fields[{{ field }}]" value="{{ values[field]|default('') }}" autocomplete="off"></div>{% endif %}{% endfor %}
 </div></details>
+{% if resellers and registry_options|filter(r => r.profile == 'PT')|length > 0 %}
+<div class="mt-3 border rounded p-3">
+  <div class="fw-semibold mb-2">DNS.PT manual verification</div>
+  <div class="form-hint mb-2">Complete identity, contact data, email and telephone checks using a DNS.PT-accepted process before approving. Leave blank for other operations.</div>
+  <div class="row g-2">
+    <div class="col-md-6"><label class="form-label">Completion date (UTC)</label><input class="form-control" type="date" name="pt_verified_on" autocomplete="off"></div>
+    <div class="col-md-6"><label class="form-label">Evidence reference</label><input class="form-control" type="text" name="pt_evidence_reference" maxlength="255" autocomplete="off" placeholder="External case/reference, not documents"></div>
+  </div>
+</div>
+{% endif %}
