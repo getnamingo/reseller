@@ -258,6 +258,20 @@ final class ProfileParams
                 }
             } else { self::scalar((string) $key, $value); }
         }
+        if (self::isPtContact($profile, $command)) {
+            if (!in_array($params['validated'], ['true', '1', 1], true)) { self::invalid('validated', 'requires full DNS.PT verification'); }
+            $date = (string) $params['validatedDate'];
+            if (!preg_match('/\A(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|\+00:00)\z/', $date, $parts)
+                || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+                self::invalid('validatedDate', 'must be a valid UTC verification timestamp');
+            }
+            $checked = new \DateTimeImmutable($date);
+            $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+            if ($checked > $now || $checked->modify('+3 years') <= $now) { self::invalid('validatedDate', 'must be current (three-year validity)'); }
+            if (!filter_var($params['email'], FILTER_VALIDATE_EMAIL) || trim((string) $params['fullphonenumber']) === '') {
+                self::invalid('email', 'and telephone are required for DNS.PT verification');
+            }
+        }
         if ($command === 'domain.transfer') {
             self::require($params, 'op');
             $ops = $profile === 'LT' ? ['request'] : ['request', 'query', 'cancel', 'approve', 'reject'];
@@ -287,6 +301,21 @@ final class ProfileParams
             && empty($params['currentipaddress']) && empty($params['newipaddress'])) { self::invalid('newipaddress', 'or currentipaddress is required'); }
         foreach (['authInfoPw', 'authInfo', 'op', 'command'] as $key) {
             if (array_key_exists($key, $params) && $params[$key] === '') { self::invalid($key, 'must not be empty'); }
+        }
+    }
+
+    public static function isPtContact(string $profile, string $command): bool
+    {
+        return $profile === 'PT' && in_array($command, ['contact.create', 'contact.update'], true);
+    }
+
+    /** In registrar mode customers cannot self-attest. Only the server-created approval is trusted. */
+    public static function requirePtApproval(string $profile, string $command, mixed $approval): void
+    {
+        if (self::isPtContact($profile, $command) && Config::get('PLATFORM_MODE') === 'registrar'
+            && (!is_array($approval) || !is_string($approval['by'] ?? null) || !Util::isUuid($approval['by'])
+                || !is_string($approval['reference'] ?? null) || trim($approval['reference']) === '')) {
+            throw new ApiException(422, 'pt_verification_required', 'DNS.PT contact operations require administrator verification. Contact support.');
         }
     }
 
