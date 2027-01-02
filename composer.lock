@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "98cfe530e437a68ee3ebfafc6739d0c3",
+    "content-hash": "5278c7660948de8ead863dcbdb773cc1",
     "packages": [
         {
             "name": "argora/tabler-assets",
@@ -2706,21 +2706,24 @@
         },
         {
             "name": "pinga/tembo",
-            "version": "v1.1.26",
+            "version": "v1.2.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/getnamingo/epp-client.git",
-                "reference": "043f47d5ecf576fa5e49c5bcdfdd224fee9e4999"
+                "reference": "59f05eb3ed7f3b6e411152da00d33f2185c5553d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/getnamingo/epp-client/zipball/043f47d5ecf576fa5e49c5bcdfdd224fee9e4999",
-                "reference": "043f47d5ecf576fa5e49c5bcdfdd224fee9e4999",
+                "url": "https://api.github.com/repos/getnamingo/epp-client/zipball/59f05eb3ed7f3b6e411152da00d33f2185c5553d",
+                "reference": "59f05eb3ed7f3b6e411152da00d33f2185c5553d",
                 "shasum": ""
             },
             "require": {
                 "ext-xml": "*",
                 "php": "^8.3"
+            },
+            "require-dev": {
+                "phpunit/phpunit": "^12"
             },
             "suggest": {
                 "monolog/monolog": "Enable file-based logging via Monolog (optional)",
@@ -2739,16 +2742,17 @@
             ],
             "authors": [
                 {
-                    "name": "Namingo Team",
+                    "name": "Association NAMINGO",
                     "email": "help@namingo.org"
                 }
             ],
             "description": "A simple PHP EPP client",
             "support": {
                 "issues": "https://github.com/getnamingo/epp-client/issues",
-                "source": "https://github.com/getnamingo/epp-client/tree/v1.1.26"
+                "source": "https://github.com/getnamingo/epp-client/tree/v1.2.1"
             },
-            "time": "2026-12-13T18:54:16+00:00"
+            "time": "2027-01-02T10:43:18+00:00",
+            "published-time": "2027-01-02T10:44:46+00:00"
         },
         {
             "name": "psr/cache",
